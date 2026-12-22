@@ -210,6 +210,17 @@ class OrderEvent(Base):
     at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
 
 
+class ChatThread(Base):
+    """Who owns a conversation. LangGraph's checkpointer keeps the messages, under the same id."""
+
+    __tablename__ = "chat_threads"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("cht"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(80))
+    created_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
+
+
 class ToolCall(Base):
     """One row per MCP tool call. Feeds the evals and the tool trace."""
 

@@ -3,13 +3,16 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, select
 
-from app.api import accounts, commerce
+from app.agent.runner import open_genie
+from app.api import accounts, chat, commerce
 from app.api.deps import Session
 from app.config import get_settings
 from app.db import engine
@@ -18,16 +21,19 @@ from app.mcp_server import build_mcp_app
 from app.models import Dish, Restaurant
 from app.services.lifecycle import run_simulator
 
+WEB_APP = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+
 
 def create_app() -> FastAPI:
     settings = get_settings()
     mcp_app = build_mcp_app()
 
     @asynccontextmanager
-    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         simulator = asyncio.create_task(run_simulator()) if settings.sim_background else None
         # A mounted app's own lifespan doesn't run, so start the MCP session manager here.
-        async with mcp_app.router.lifespan_context(mcp_app):
+        async with mcp_app.router.lifespan_context(mcp_app), open_genie() as genie:
+            app.state.genie = genie
             yield
         if simulator:
             simulator.cancel()
@@ -58,6 +64,14 @@ def create_app() -> FastAPI:
 
     app.include_router(accounts.router)
     app.include_router(commerce.router)
+    app.include_router(chat.router)
+    if WEB_APP.exists():  # built by the Dockerfile; in development Vite serves it instead
+        app.mount("/assets", StaticFiles(directory=WEB_APP / "assets"))
+
+        @app.get("/", include_in_schema=False)
+        async def web_app() -> FileResponse:
+            return FileResponse(WEB_APP / "index.html")
+
     app.mount("/", mcp_app)  # last, because it matches everything
     return app
 

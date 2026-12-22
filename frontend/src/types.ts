@@ -1,0 +1,96 @@
+export type Diet = "veg" | "jain" | "eggetarian" | "nonveg";
+
+export interface Profile {
+  diet: Diet;
+  allergens: string[];
+  other_allergens?: string[];
+  city: string;
+  address: string | null;
+  default_budget: number;
+  lat?: number | null;
+  lng?: number | null;
+}
+
+export interface CartLine {
+  dish_id: string;
+  name: string;
+  quantity: number;
+  unit_price: number;
+  line_total: number;
+}
+
+export interface Cart {
+  restaurant_id: string | null;
+  restaurant_name: string | null;
+  items: CartLine[];
+  total: number;
+  eta_minutes: number | null;
+  budget: number;
+  over_budget: boolean;
+}
+
+export interface Preview {
+  confirmation_id: string;
+  expires_at: string;
+  cart: Cart;
+  delivery_address: string;
+  warnings: string[];
+}
+
+export type OrderStatus =
+  | "PLACED"
+  | "ACCEPTED"
+  | "PREPARING"
+  | "OUT_FOR_DELIVERY"
+  | "DELIVERED"
+  | "CANCELLED";
+
+export interface Order {
+  order_id: string;
+  status: OrderStatus;
+  restaurant_name: string;
+  items: CartLine[];
+  total: number;
+  eta_minutes: number;
+  placed_at: string;
+  can_cancel: boolean;
+}
+
+export type Card =
+  | { kind: "preview"; preview: Preview }
+  | { kind: "high_value"; total: number }
+  | { kind: "question"; options: string[] }
+  | { kind: "order"; order: Order };
+
+export interface ToolStep {
+  type: "tool";
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+  ok?: boolean;
+  code?: string;
+  ms?: number;
+  note?: string | null;
+}
+
+export type Item =
+  | { type: "user"; text: string }
+  | { type: "genie"; text: string; card?: Card | null }
+  | { type: "error"; text: string }
+  | ToolStep;
+
+export type ChatEvent =
+  | { type: "thread"; id: string; title: string }
+  | { type: "token"; text: string }
+  | { type: "message"; text: string; card: Card | null }
+  | { type: "tool_start"; id: string; name: string; arguments: Record<string, unknown> }
+  | { type: "tool_end"; id: string; ok: boolean; code: string; ms: number; note: string | null }
+  | { type: "cart"; cart: Cart }
+  | { type: "error"; text: string }
+  | { type: "done"; ms: number; input_tokens: number; output_tokens: number; cost_usd: number };
+
+export interface Thread {
+  id: string;
+  title: string;
+  created_at: string;
+}

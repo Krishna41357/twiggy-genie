@@ -1,0 +1,284 @@
+"""Genie's graph.
+
+    START -> route -+-> think <-> act -> preview -> END      (the user must reply)
+                    |     |        +--> END                  (asked a question)
+                    |     +-----------> END                  (answered)
+                    +-> place ----------> END                (the user said yes)
+                    +-> decline --------> END                (the user said no)
+
+`think` is the only node that calls the model, and the model isn't offered place_order. Only the
+`place` node calls it, and only `route` leads there, when a preview is waiting and the new message
+is a plain yes.
+"""
+
+import json
+import uuid
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage, ToolMessage
+from langgraph.config import get_stream_writer
+from langgraph.graph import END, START, MessagesState, StateGraph
+from langgraph.runtime import Runtime
+from langgraph.types import Command
+
+from app.agent.prompt import SYSTEM, high_value_text, placed_text, preview_text, situation
+from app.agent.replies import Reply, read_reply
+from app.agent.tools import ToolOutcome, TwiggyTools
+from app.enums import ErrorCode
+from app.schemas import OrderOut, ProfileOut
+
+MAX_ROUNDS = 8  # model calls per message
+KEEP_RESULTS_FOR_TURNS = 2  # older tool results are dropped from what the model reads
+
+ASK_USER = {
+    "type": "function",
+    "function": {
+        "name": "ask_user",
+        "description": "Ask the user one short question and wait. Use only when you can't act.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "question": {"type": "string"},
+                "options": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "maxItems": 4,
+                    "description": "Short answers the user can tap",
+                },
+            },
+            "required": ["question"],
+        },
+    },
+}
+
+
+class GenieState(MessagesState):
+    pending: dict[str, Any] | None  # a preview waiting for a yes: confirmation_id, total, stage
+    asked: bool  # the last reply was a question, so this turn must act
+    rounds: int
+    cart: dict[str, Any]  # as of the last tool call this turn
+
+
+@dataclass
+class Context:
+    """What one turn needs. Rebuilt per request and never saved."""
+
+    model: BaseChatModel
+    tools: TwiggyTools
+    profile: ProfileOut
+    history: list[OrderOut]
+
+
+Run = Runtime[Context]
+
+
+# ---------- Helpers ----------
+
+
+def say(text: str, **card: Any) -> AIMessage:
+    """A reply written by code, not by the model. `card` tells the app what to draw."""
+    get_stream_writer()({"type": "message", "text": text, "card": card or None})
+    return AIMessage(content=text, additional_kwargs={"card": card} if card else {})
+
+
+async def use_tool(
+    run: Run, name: str, arguments: dict[str, Any], call_id: str
+) -> tuple[ToolOutcome, ToolMessage]:
+    """Call one MCP tool, streaming its start, its end and any new cart to the app."""
+    emit = get_stream_writer()
+    emit({"type": "tool_start", "id": call_id, "name": name, "arguments": arguments})
+    outcome = await run.context.tools.call(name, arguments)
+    error = outcome.data.get("error") or {}
+    trace = {"ok": outcome.ok, "code": outcome.code, "ms": outcome.ms, "note": error.get("message")}
+    emit({"type": "tool_end", "id": call_id, **trace})
+    if outcome.ok and name in {"add_to_cart", "update_cart_item", "view_cart"}:
+        emit({"type": "cart", "cart": outcome.data})
+    message = ToolMessage(outcome.for_model(), tool_call_id=call_id, name=name, artifact=trace)
+    return outcome, message
+
+
+async def use_tool_from_code(
+    run: Run, name: str, arguments: dict[str, Any]
+) -> tuple[ToolOutcome, list[AnyMessage]]:
+    """Like use_tool, plus the matching request, so the saved history stays well formed."""
+    call_id = f"call_{uuid.uuid4().hex[:16]}"
+    request = AIMessage(content="", tool_calls=[{"name": name, "args": arguments, "id": call_id}])
+    outcome, message = await use_tool(run, name, arguments, call_id)
+    return outcome, [request, message]
+
+
+def show_preview(preview: dict[str, Any]) -> dict[str, Any]:
+    """Present the preview word for word from the server's data, and remember what is waiting."""
+    return {
+        "messages": [say(preview_text(preview), kind="preview", preview=preview)],
+        "pending": {
+            "confirmation_id": preview["confirmation_id"],
+            "total": preview["cart"]["total"],
+            "stage": "preview",
+        },
+    }
+
+
+def for_model(messages: list[AnyMessage]) -> list[AnyMessage]:
+    """The conversation without stale tool results, which are most of its tokens."""
+    turns = [i for i, m in enumerate(messages) if isinstance(m, HumanMessage)]
+    cutoff = turns[-KEEP_RESULTS_FOR_TURNS] if len(turns) >= KEEP_RESULTS_FOR_TURNS else 0
+    return [
+        m.model_copy(update={"content": "[old result; call the tool again if needed]"})
+        if isinstance(m, ToolMessage) and i < cutoff
+        else m
+        for i, m in enumerate(messages)
+    ]
+
+
+# ---------- Nodes ----------
+
+
+async def route(state: GenieState) -> Command[Literal["think", "place", "decline"]]:
+    if state.get("pending"):
+        reply = read_reply(state["messages"][-1].text)
+        if reply is Reply.YES:
+            return Command(goto="place")
+        if reply is Reply.NO:
+            return Command(goto="decline")
+    # Anything else drops the waiting preview, so a later "yes" can't approve an old cart.
+    return Command(goto="think", update={"pending": None, "rounds": 0})
+
+
+async def think(state: GenieState, runtime: Run) -> Command[Literal["act", "__end__"]]:
+    context = runtime.context
+    emit = get_stream_writer()
+    cart = state.get("cart") or {}
+    if state["rounds"] == 0:  # it may have changed in the app since the last message
+        cart = (await context.tools.call("view_cart", {})).data
+        emit({"type": "cart", "cart": cart})
+    system = f"{SYSTEM}\n\n{situation(context.profile, cart, context.history)}"
+
+    definitions = list(context.tools.definitions)
+    if state.get("asked"):
+        system += "\nYou just asked a question. Don't ask another. Pick a good default and say so."
+    else:
+        definitions.append(ASK_USER)
+    model: Any = context.model
+    if state["rounds"] < MAX_ROUNDS:
+        model = model.bind_tools(definitions)
+    else:
+        system += "\nYou are out of tool calls. Tell the user where things stand."
+
+    reply = None
+    async for chunk in model.astream([SystemMessage(system), *for_model(state["messages"])]):
+        if chunk.text:
+            emit({"type": "token", "text": chunk.text})
+        reply = chunk if reply is None else reply + chunk
+    message = AIMessage(
+        content=reply.text,
+        tool_calls=reply.tool_calls,
+        invalid_tool_calls=reply.invalid_tool_calls,
+        usage_metadata=reply.usage_metadata,
+        id=reply.id,
+    )
+    if reply.usage_metadata:
+        emit(
+            {
+                "type": "usage",
+                **{k: reply.usage_metadata[k] for k in ("input_tokens", "output_tokens")},
+            }
+        )
+    update = {"messages": [message], "rounds": state["rounds"] + 1, "cart": cart}
+    if message.tool_calls:
+        return Command(goto="act", update=update)
+    if not message.content:
+        update["messages"] = [say("Sorry, I lost my train of thought. Could you say that again?")]
+    return Command(goto=END, update=update | {"asked": False})
+
+
+async def act(state: GenieState, runtime: Run) -> Command[Literal["think", "__end__"]]:
+    calls = state["messages"][-1].tool_calls
+    allowed = {d["function"]["name"] for d in runtime.context.tools.definitions}
+    results: list[AnyMessage] = []
+    preview = None
+    cart = state["cart"]
+
+    question = next((c for c in calls if c["name"] == "ask_user"), None)
+    if question and not state.get("asked"):
+        # Asking means waiting, so anything else requested alongside is not run.
+        results = [
+            ToolMessage("Waiting for the user.", tool_call_id=c["id"], name=c["name"])
+            for c in calls
+        ]
+        text = question["args"].get("question") or "What would you like to eat?"
+        options = question["args"].get("options") or []
+        results.append(say(text, kind="question", options=options[:4]))
+        return Command(goto=END, update={"messages": results, "asked": True})
+
+    for call in calls:  # in order: a preview must see the adds before it
+        if call["name"] not in allowed:
+            results.append(
+                ToolMessage(
+                    json.dumps({"error": {"code": "NOT_ALLOWED", "message": "No such tool."}}),
+                    tool_call_id=call["id"],
+                    name=call["name"],
+                )
+            )
+            continue
+        outcome, message = await use_tool(runtime, call["name"], call["args"], call["id"])
+        results.append(message)
+        if call["name"] == "preview_order":
+            preview = outcome.data if outcome.ok else None
+        elif call["name"] in {"add_to_cart", "update_cart_item"}:
+            preview = None  # the cart moved on after that preview
+            cart = outcome.data if outcome.ok else cart
+    if preview is None:
+        return Command(goto="think", update={"messages": results, "cart": cart})
+    shown = show_preview(preview)
+    shown["messages"] = results + shown["messages"]
+    return Command(goto=END, update=shown | {"asked": False})
+
+
+async def place(state: GenieState, runtime: Run) -> dict[str, Any]:
+    pending = state["pending"]
+    arguments = {"confirmation_id": pending["confirmation_id"]}
+    if pending["stage"] == "high_value":
+        arguments["confirm_high_value"] = True
+    outcome, messages = await use_tool_from_code(runtime, "place_order", arguments)
+    if outcome.ok:
+        get_stream_writer()(
+            {"type": "cart", "cart": (await runtime.context.tools.call("view_cart", {})).data}
+        )
+        reply = say(placed_text(outcome.data), kind="order", order=outcome.data)
+        return {"messages": [*messages, reply], "pending": None}
+    if outcome.code == ErrorCode.HIGH_VALUE_CONFIRMATION_REQUIRED:
+        reply = say(high_value_text(pending["total"]), kind="high_value", total=pending["total"])
+        return {"messages": [*messages, reply], "pending": pending | {"stage": "high_value"}}
+    if outcome.code in {ErrorCode.CONFIRMATION_EXPIRED, ErrorCode.CART_CHANGED}:
+        # That yes was for something else. Show the current cart and wait for a new one.
+        again, more = await use_tool_from_code(runtime, "preview_order", {})
+        messages += more
+        if again.ok:
+            why = "took too long" if outcome.code == ErrorCode.CONFIRMATION_EXPIRED else "changed"
+            messages.append(say(f"That preview {why}, so I haven't ordered. Here it is again."))
+            shown = show_preview(again.data)
+            return shown | {"messages": messages + shown["messages"]}
+        outcome = again
+    reply = say(f"I couldn't place that. {outcome.data['error']['message']}")
+    return {"messages": [*messages, reply], "pending": None}
+
+
+async def decline(state: GenieState) -> dict[str, Any]:
+    text = "Okay, I haven't ordered anything. Your cart is still here if you want to change it."
+    return {"messages": [say(text)], "pending": None}
+
+
+def build_graph(checkpointer: Any) -> Any:
+    graph = StateGraph(GenieState, context_schema=Context)
+    graph.add_node("route", route)
+    graph.add_node("think", think)
+    graph.add_node("act", act)
+    graph.add_node("place", place)
+    graph.add_node("decline", decline)
+    graph.add_edge(START, "route")
+    graph.add_edge("place", END)
+    graph.add_edge("decline", END)
+    return graph.compile(checkpointer=checkpointer)

@@ -44,5 +44,9 @@ def limit_auth(request: Request) -> None:
     rate_limiter.check(f"auth:{_client_ip(request)}", get_settings().auth_requests_per_minute)
 
 
+def limit_chat(user: CurrentUser) -> None:
+    rate_limiter.check(f"chat:{user.id}", get_settings().chats_per_minute)
+
+
 def limit_eval_tokens(request: Request) -> None:
     rate_limiter.check(f"eval:{_client_ip(request)}", get_settings().eval_tokens_per_minute)

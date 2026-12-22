@@ -1,0 +1,81 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Baloo 2", system-ui, sans-serif;
+  --font-body: "Mukta", system-ui, sans-serif;
+  --color-leaf: #0b5d3b;
+  --color-leaf-deep: #084229;
+  --color-turmeric: #f4b400;
+  --color-steel: #e8edeb;
+  --color-steel-dark: #c5cfcb;
+  --color-ink: #14271f;
+  --color-soft: #50625a;
+  --color-carbon: #fbdde2;
+  --color-carbon-line: #dc9aa6;
+  --color-chilli: #ad2217;
+}
+
+body {
+  background: var(--color-steel);
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  font-size: 1.0625rem;
+  line-height: 1.5;
+}
+
+h1, h2, h3 {
+  font-family: var(--font-display);
+  line-height: 1.15;
+  text-wrap: balance;
+}
+
+button:not(:disabled), select, summary { cursor: pointer; }
+
+:focus-visible {
+  outline: 3px solid var(--color-turmeric);
+  outline-offset: 2px;
+}
+
+@utility field {
+  width: 100%;
+  border: 1.5px solid var(--color-steel-dark);
+  border-radius: 6px;
+  background: white;
+  height: 2.75rem;
+  padding: 0 0.75rem;
+}
+
+@utility primary {
+  border-radius: 6px;
+  background: var(--color-turmeric);
+  padding: 0.5rem 1.1rem;
+  font-weight: 700;
+  &:hover:not(:disabled) { background: #ffc72b; }
+  &:disabled { opacity: 0.5; }
+}
+
+@utility quiet {
+  border-radius: 6px;
+  padding: 0.5rem 0.9rem;
+  font-weight: 600;
+  &:hover:not(:disabled) { background: rgb(20 39 31 / 0.08); }
+  &:disabled { opacity: 0.5; }
+}
+
+/* The torn edge of a bill pad. */
+@utility bill {
+  background: var(--color-carbon);
+  --tear: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%;
+  mask: linear-gradient(#000 0 0) 0 0 / 100% calc(100% - 7px) no-repeat,
+    conic-gradient(from 135deg at top, #000 90deg, #0000 0) 50% 100% / 14px 7px repeat-x;
+}
+
+.prose p + p, .prose ul { margin-top: 0.4rem; }
+.prose ul { list-style: disc; padding-left: 1.2rem; }
+
+@keyframes working { 50% { opacity: 0.35; } }
+.working { animation: working 1.2s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .working { animation: none; }
+}

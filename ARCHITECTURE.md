@@ -3,11 +3,12 @@
 ```mermaid
 flowchart LR
   A[Claude Desktop, Cursor,<br/>Inspector, hidden tests] -->|bearer token| M
-  G[Genie agent, next] -->|bearer token| M
-  U[Genie web UI, next] -->|bearer token| R
+  U[Genie web app] -->|bearer token| R
   subgraph Backend [One FastAPI app]
     M["/mcp<br/>MCP tools"] --> S[Services]
     R["/api<br/>REST routes"] --> S
+    R -->|/api/chat| G[Genie agent]
+    G -->|MCP over HTTP,<br/>user's token| M
     S --> Rules[Guardrail rules]
     Sim[Simulator] --> S
   end
@@ -24,7 +25,7 @@ All paths are under `backend/app/`.
 
 | Module | Files | What it does |
 | --- | --- | --- |
-| Data model | `models.py`, `seed.py`, `migrations/` | 11 tables. Enums are Postgres enums. The seeder validates each row and upserts by id |
+| Data model | `models.py`, `seed.py`, `migrations/` | 12 tables. Enums are Postgres enums. The seeder validates each row and upserts by id |
 | Auth and profile | `security.py`, `services/accounts.py`, `api/accounts.py` | Argon2 passwords and JWTs. One function, `user_from_token`, serves REST and MCP |
 | Catalogue | `services/catalog.py`, `geo.py` | Search, menus and ETA |
 | Cart | `services/cart.py` | One cart per user, one restaurant per cart |
@@ -32,6 +33,8 @@ All paths are under `backend/app/`.
 | Orders | `services/orders.py` | Preview, confirmation ids, place, track, cancel |
 | Simulator | `services/lifecycle.py` | State machine and the clock that drives it |
 | MCP server | `mcp_server.py` | Typed adapter. No business logic |
+| Genie | `agent/`, `api/chat.py` | LangGraph agent and its streaming endpoint |
+| Web app | `frontend/src/` | React: chat, tool trace, live cart, order tracking |
 
 ## One order, step by step
 
@@ -62,7 +65,8 @@ itself, and each check stops one failure:
 | Row lock, plus `UNIQUE(confirmation_id)` on orders | Two simultaneous calls making two orders |
 
 **What it can't prove:** that a human said yes. The server sees only the client. It guarantees that
-the exact order was previewed, so the user could see it. Genie adds the wait for a real reply.
+the exact order was previewed, so the user could see it. Genie adds the wait for a real
+reply, below.
 
 ## Guardrails
 
@@ -89,6 +93,45 @@ The third is why the text is also filtered. At seed time `sanitise` drops the fi
 sentence and everything after it. The original stays in `raw_description`, which no endpoint
 returns. On this dataset it flags those 8 and none of the other 112. A regex filter can miss new
 phrasings, so it is the outer layer, not the only one.
+
+## Genie
+
+```mermaid
+flowchart LR
+  Start([message]) --> route
+  route -->|preview waiting, plain yes| place --> End([wait for user])
+  route -->|preview waiting, plain no| decline --> End
+  route -->|anything else| think
+  think -->|answer| End
+  think -->|tool calls| act
+  act -->|results| think
+  act -->|preview ready, or asked a question| End
+```
+
+Genie is an ordinary MCP client. It connects to `/mcp` with the user's token and can't reach the
+database. `think` is the only node that calls the model.
+
+**The model can't place an order.** `place_order` is not among the tools it is given. Only the
+`place` node calls it, and only `route` leads there, when a preview is waiting and the new message
+is a plain yes. `replies.py` decides that in code: every word must be on a short list, so "haan kar
+do" passes and "yes but make it two" is treated as an edit. Any other message drops the waiting
+preview, so a later "yes" can't approve an old cart.
+
+**The preview is written by code** from the server's data, so its items and total are never the
+model's paraphrase.
+
+**How it decides to ask or act.** Asking is a tool, `ask_user`, so the choice is explicit and shows
+up in the saved history. The model's rule is to act if the user gave anything to search on, and to
+ask when they gave nothing ("something nice") or an edit has nothing to apply to ("make it two" with
+an empty cart). Code adds two limits: asking ends the turn, and `ask_user` is withdrawn on the next
+turn, so Genie never asks twice in a row.
+
+**Memory.** LangGraph's Postgres checkpointer saves the messages and the waiting preview for each
+conversation. The last three orders go into the prompt, which is how "my usual" works. Tool results
+older than two turns are dropped from what the model reads, to save tokens.
+
+**A turn outlives its connection.** It runs in its own task, so closing the tab halfway doesn't
+leave a half-saved conversation.
 
 ## Design choices
 
