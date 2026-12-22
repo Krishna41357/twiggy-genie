@@ -15,6 +15,7 @@ const STAGES: [OrderStatus, string][] = [
 /** Follows one order live. The server pushes each status change. */
 export function Tracker({ orderId }: { orderId: string }) {
   const [order, setOrder] = useState<Order>();
+  const [asking, setAsking] = useState(false);
   const cancel = useMutation({
     mutationFn: () => api<Order>(`/orders/${orderId}/cancel`, "POST", {}),
     onSuccess: setOrder,
@@ -61,10 +62,27 @@ export function Tracker({ orderId }: { orderId: string }) {
           ))}
         </ol>
       )}
-      {order.can_cancel && (
-        <button className="quiet mt-3 -ml-3 text-chilli" disabled={cancel.isPending} onClick={() => cancel.mutate()}>
+      {order.can_cancel && !asking && (
+        <button className="quiet mt-3 -ml-3 text-chilli" onClick={() => setAsking(true)}>
           Cancel order
         </button>
+      )}
+      {order.can_cancel && asking && (
+        <div className="mt-3">
+          <p>Cancel this order? This can't be undone.</p>
+          <div className="mt-1 flex gap-2">
+            <button
+              className="quiet border-[1.5px] border-chilli text-chilli"
+              disabled={cancel.isPending}
+              onClick={() => cancel.mutate()}
+            >
+              Yes, cancel order
+            </button>
+            <button className="quiet" onClick={() => setAsking(false)}>
+              Keep order
+            </button>
+          </div>
+        </div>
       )}
       {cancel.error && <p className="text-chilli">{cancel.error.message}</p>}
     </section>

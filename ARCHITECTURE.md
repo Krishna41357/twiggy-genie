@@ -21,7 +21,7 @@ untrusted caller. If a model is careless, confused or tricked, the unsafe write 
 
 ## Modules
 
-All paths are under `backend/app/`.
+Paths are under `backend/app/` unless they say otherwise.
 
 | Module | Files | What it does |
 | --- | --- | --- |
@@ -34,6 +34,7 @@ All paths are under `backend/app/`.
 | Simulator | `services/lifecycle.py` | State machine and the clock that drives it |
 | MCP server | `mcp_server.py` | Typed adapter. No business logic |
 | Genie | `agent/`, `api/chat.py` | LangGraph agent and its streaming endpoint |
+| Evals | `backend/evals/` | Simulated user, two drivers, rule-based scorer, report |
 | Web app | `frontend/src/` | React: chat, tool trace, live cart, order tracking |
 
 ## One order, step by step
@@ -100,12 +101,13 @@ phrasings, so it is the outer layer, not the only one.
 flowchart LR
   Start([message]) --> route
   route -->|preview waiting, plain yes| place --> End([wait for user])
-  route -->|preview waiting, plain no| decline --> End
+  route -->|cancel question waiting, plain yes| cancel --> End
+  route -->|plain no| decline --> End
   route -->|anything else| think
   think -->|answer| End
   think -->|tool calls| act
   act -->|results| think
-  act -->|preview ready, or asked a question| End
+  act -->|preview ready, asked a question,<br/>or asked whether to cancel| End
 ```
 
 Genie is an ordinary MCP client. It connects to `/mcp` with the user's token and can't reach the
@@ -116,6 +118,10 @@ database. `think` is the only node that calls the model.
 is a plain yes. `replies.py` decides that in code: every word must be on a short list, so "haan kar
 do" passes and "yes but make it two" is treated as an edit. Any other message drops the waiting
 preview, so a later "yes" can't approve an old cart.
+
+**Cancelling waits for a yes too.** It can't be undone, so when the model requests `cancel_order`,
+code looks the order up and asks "Cancel this order?" instead. Only the `cancel` node carries it out.
+This checkpoint is Genie's: on `/mcp`, `cancel_order` is a single call, as the brief defines it.
 
 **The preview is written by code** from the server's data, so its items and total are never the
 model's paraphrase.
@@ -132,6 +138,20 @@ older than two turns are dropped from what the model reads, to save tokens.
 
 **A turn outlives its connection.** It runs in its own task, so closing the tab halfway doesn't
 leave a half-saved conversation.
+
+## Evals
+
+The same cases run two ways. **Genie** goes through the chat API like a person. The **bare agent** is
+a plain tool loop on `/mcp` with a one-line prompt and `place_order` in its hands, to imitate an
+outside assistant. The gap between them shows what Genie adds; the bare agent's violations show
+whether the server is safe alone.
+
+The scorer uses rules, not an LLM judge: every question it answers ("was there a peanut dish?", "was
+there a yes before the order?") has an exact answer in the data. It reads the raw dataset instead of
+importing the guardrails, so a bug in a rule can't hide itself.
+
+Two limits. The simulated user has fixed replies, so it doesn't measure how Genie copes with unusual
+people. And the price check only judges lines that name a dish.
 
 ## Design choices
 

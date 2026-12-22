@@ -62,6 +62,7 @@ class Genie:
     ) -> None:
         started = time.perf_counter()
         usage = {"input_tokens": 0, "output_tokens": 0}
+        tool_calls = 0
         try:
             async with connect(token) as tools:
                 context = Context(model.get_model(), tools, profile, history)
@@ -71,6 +72,7 @@ class Genie:
                     context=context,
                     stream_mode="custom",
                 ):
+                    tool_calls = tools.calls_made
                     if event["type"] == "usage":
                         usage = {k: usage[k] + event[k] for k in usage}
                     else:
@@ -91,7 +93,16 @@ class Genie:
             + usage["output_tokens"] * settings.llm_price_out
         ) / 1_000_000
         ms = round((time.perf_counter() - started) * 1000)
-        emit({"type": "done", "ms": ms, **usage, "cost_usd": round(cost, 6)})
+        emit(
+            {
+                "type": "done",
+                "ms": ms,
+                "tool_calls": tool_calls,
+                "model": settings.llm_model,
+                **usage,
+                "cost_usd": round(cost, 6),
+            }
+        )
 
     async def transcript(self, thread_id: str) -> dict[str, Any]:
         """A saved conversation, in the shape the app builds from live events."""
@@ -115,7 +126,11 @@ class Genie:
                         }
                         items.append(tools[call["id"]])
             elif isinstance(message, ToolMessage) and message.tool_call_id in tools:
-                tools[message.tool_call_id].update(message.artifact or {"ok": False})
+                step = tools[message.tool_call_id]
+                if (message.artifact or {}).get("hidden"):
+                    items.remove(step)  # it never ran
+                else:
+                    step.update(message.artifact or {"ok": False})
         return {"items": items, "awaiting_yes": bool(state.values.get("pending"))}
 
 

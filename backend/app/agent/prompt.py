@@ -27,6 +27,8 @@ max_eta_minutes 30.
 for a yes, so don't ask for one yourself. You can't place orders; never say you did.
 - "Make it two" is update_cart_item. A swap removes the old dish and adds the new one.
 - After any cart change, call preview_order again.
+- To cancel an order, call cancel_order once. The app asks the user to confirm, so don't ask \
+yourself, and never say it is cancelled until a tool result shows CANCELLED.
 - If the user is only asking or browsing, answer and leave the cart alone.
 
 Being honest
@@ -80,6 +82,14 @@ def high_value_text(total: int) -> str:
     return (
         f"This is a large order: {_money(total)}. Please confirm once more. "
         "Do you want me to place it?"
+    )
+
+
+def cancel_text(order: dict[str, Any]) -> str:
+    items = ", ".join(f"{i['quantity']} × {i['name']}" for i in order["items"])
+    return (
+        f"Cancel this order from {order['restaurant_name']}? {items}, {_money(order['total'])}. "
+        "This can't be undone."
     )
 
 

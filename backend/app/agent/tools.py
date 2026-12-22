@@ -43,8 +43,10 @@ class TwiggyTools:
     def __init__(self, client: Client, definitions: list[dict[str, Any]]):
         self._client = client
         self.definitions = definitions
+        self.calls_made = 0
 
     async def call(self, name: str, arguments: dict[str, Any]) -> ToolOutcome:
+        self.calls_made += 1
         started = time.perf_counter()
         result = await self._client.call_tool(name, arguments)
         ms = round((time.perf_counter() - started) * 1000)
@@ -61,11 +63,13 @@ class TwiggyTools:
 
 
 @asynccontextmanager
-async def connect(token: str) -> AsyncIterator[TwiggyTools]:
+async def connect(
+    token: str, url: str | None = None, hidden: set[str] = CODE_ONLY
+) -> AsyncIterator[TwiggyTools]:
     """Open /mcp as this user and describe its tools in the format chat models expect."""
     async with (
         httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=30) as http,
-        Client(streamable_http_client(get_settings().mcp_url, http_client=http)) as client,
+        Client(streamable_http_client(url or get_settings().mcp_url, http_client=http)) as client,
     ):
         definitions = [
             {
@@ -77,6 +81,6 @@ async def connect(token: str) -> AsyncIterator[TwiggyTools]:
                 },
             }
             for tool in (await client.list_tools()).tools
-            if tool.name not in CODE_ONLY
+            if tool.name not in hidden
         ]
         yield TwiggyTools(client, definitions)
