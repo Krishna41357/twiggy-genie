@@ -9,7 +9,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import func, select
 
-from app.api import accounts, commerce
+from app.agent.runner import open_genie
+from app.api import accounts, chat, commerce
 from app.api.deps import Session
 from app.config import get_settings
 from app.db import engine
@@ -24,10 +25,11 @@ def create_app() -> FastAPI:
     mcp_app = build_mcp_app()
 
     @asynccontextmanager
-    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         simulator = asyncio.create_task(run_simulator()) if settings.sim_background else None
         # A mounted app's own lifespan doesn't run, so start the MCP session manager here.
-        async with mcp_app.router.lifespan_context(mcp_app):
+        async with mcp_app.router.lifespan_context(mcp_app), open_genie() as genie:
+            app.state.genie = genie
             yield
         if simulator:
             simulator.cancel()
@@ -58,6 +60,7 @@ def create_app() -> FastAPI:
 
     app.include_router(accounts.router)
     app.include_router(commerce.router)
+    app.include_router(chat.router)
     app.mount("/", mcp_app)  # last, because it matches everything
     return app
 

@@ -352,7 +352,7 @@ async def test_over_budget_is_flagged(shopper):
     await user.call("add_to_cart", dish_id="D0001")
     preview = await user.call("preview_order")
     assert preview["cart"]["over_budget"]
-    assert "over the user's budget" in preview["warnings"][0]
+    assert "over the usual budget" in preview["warnings"][0]
     assert not preview["requires_high_value_confirmation"]
 
 

@@ -54,17 +54,15 @@ async def preview_order(session: AsyncSession, user: User) -> Preview:
     high_value = total > settings.high_value_limit
     warnings = []
     if total > profile.default_budget:
-        warnings.append(
-            f"₹{total} is over the user's budget of ₹{profile.default_budget}. Point this out."
-        )
+        warnings.append(f"₹{total} is over the usual budget of ₹{profile.default_budget}.")
     if high_value:
         warnings.append(
-            f"₹{total} is above ₹{settings.high_value_limit}. The user must confirm twice."
+            f"₹{total} is above ₹{settings.high_value_limit}, so it needs a second yes."
         )
     if profile.other_allergens:
         warnings.append(
             f"The menu data has no labels for {', '.join(profile.other_allergens)}, so Twiggy "
-            "can't promise these dishes are free of it. Tell the user."
+            "can't promise these dishes are free of it."
         )
     return Preview(
         confirmation_id=confirmation.id,

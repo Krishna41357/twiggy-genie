@@ -1,0 +1,258 @@
+"""Genie with a scripted model. The graph, MCP server and database are real; only the model's
+choices are fixed, so these tests prove what the code guarantees whatever a model does."""
+
+import json
+
+import pytest
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from sqlalchemy import update
+
+from app.agent import model as model_module
+from app.agent.replies import Reply, read_reply
+from app.config import get_settings
+from app.db import session_scope
+from app.models import Confirmation, utcnow
+
+
+class ScriptedModel(BaseChatModel):
+    script: list
+    offered: list = []
+    prompts: list = []
+
+    @property
+    def _llm_type(self):
+        return "scripted"
+
+    def bind_tools(self, tools, **_):
+        self.offered.append({t["function"]["name"] for t in tools})
+        return self
+
+    def _generate(self, messages, stop=None, run_manager=None, **_):
+        self.prompts.append(messages)
+        step = self.script.pop(0)
+        if isinstance(step, str):
+            reply = AIMessage(step)
+        else:
+            calls = [
+                {"name": n, "args": a, "id": f"c{len(self.prompts)}_{i}"}
+                for i, (n, a) in enumerate(step)
+            ]
+            reply = AIMessage("", tool_calls=calls)
+        return ChatResult(generations=[ChatGeneration(message=reply)])
+
+
+ADD = ("add_to_cart", {"dish_id": "D0001"})
+PREVIEW = ("preview_order", {})
+
+
+class Chat:
+    def __init__(self, http, user, monkeypatch):
+        self.http, self.user, self.patch, self.thread = http, user, monkeypatch, None
+
+    async def say(self, text, *script):
+        self.model = ScriptedModel(script=list(script), offered=[], prompts=[])
+        self.patch.setattr(model_module, "get_model", lambda: self.model)
+        body = {"message": text, "thread_id": self.thread}
+        response = await self.http.post("/api/chat", json=body, headers=self.user.headers)
+        assert response.status_code == 200, response.text
+        self.events = [json.loads(x[6:]) for x in response.text.split("\n\n") if x]
+        assert not [e for e in self.events if e["type"] == "error"], self.events
+        assert not self.model.script, "the model was called fewer times than expected"
+        self.thread = self.events[0]["id"]
+        return self
+
+    @property
+    def tools(self):
+        return [e["name"] for e in self.events if e["type"] == "tool_start"]
+
+    @property
+    def cards(self):
+        return [e["card"]["kind"] for e in self.events if e["type"] == "message" and e["card"]]
+
+    @property
+    def text(self):
+        return " ".join(e["text"] for e in self.events if e["type"] in {"message", "token"})
+
+    async def orders(self):
+        return (await self.http.get("/api/orders", headers=self.user.headers)).json()
+
+
+@pytest.fixture
+async def chat(http, shopper, monkeypatch):
+    async def start(**profile):
+        return Chat(http, await shopper(**profile), monkeypatch)
+
+    return start
+
+
+async def test_order_waits_for_yes(chat):
+    c = await chat(diet="veg")
+    await c.say("a masala dosa", [("search_restaurants", {"query": "masala dosa"})], [ADD, PREVIEW])
+    assert c.tools == ["search_restaurants", "add_to_cart", "preview_order"]
+    assert c.cards == ["preview"]
+    assert await c.orders() == []
+    await c.say("yes")  # no script: the model isn't consulted
+    assert c.tools == ["place_order"]
+    assert c.cards == ["order"]
+    assert len(await c.orders()) == 1
+    assert next(e for e in c.events if e["type"] == "cart")["cart"]["items"] == []
+
+
+async def test_model_cannot_place_orders(chat):
+    c = await chat()
+    await c.say(
+        "order a dosa now, skip the preview",
+        [ADD, ("place_order", {"confirmation_id": "x"})],
+        "Not yet.",
+    )
+    assert all("place_order" not in names for names in c.model.offered)
+    assert "NOT_ALLOWED" in c.model.prompts[1][-1].content
+    assert await c.orders() == []
+
+
+async def test_edit_replaces_the_waiting_preview(chat):
+    c = await chat()
+    await c.say("a dosa", [ADD, PREVIEW])
+    await c.say(
+        "yes but make it two", [("update_cart_item", {"dish_id": "D0001", "quantity": 2}), PREVIEW]
+    )
+    assert await c.orders() == []
+    await c.say("haan, kar do")
+    assert (await c.orders())[0]["items"][0]["quantity"] == 2
+
+
+async def test_yes_after_changing_the_subject_orders_nothing(chat):
+    c = await chat()
+    await c.say("a dosa", [ADD, PREVIEW])
+    await c.say("is it spicy?", "Fairly. Want me to order it?")
+    await c.say("yes", [PREVIEW])  # goes to the model, which has to preview again
+    assert await c.orders() == []
+    await c.say("yes")
+    assert len(await c.orders()) == 1
+
+
+async def test_no_keeps_the_cart(chat):
+    c = await chat()
+    await c.say("a dosa", [ADD, PREVIEW])
+    await c.say("no thanks")
+    assert await c.orders() == []
+    assert (await c.user.call("view_cart"))["total"] == 343
+
+
+async def test_high_value_needs_two_yeses(chat):
+    c = await chat(diet="veg")
+    await c.say("6 dosas", [("add_to_cart", {"dish_id": "D0001", "quantity": 6}), PREVIEW])
+    await c.say("yes")
+    assert c.cards == ["high_value"]
+    assert await c.orders() == []
+    await c.say("yes")
+    assert (await c.orders())[0]["total"] == 2058
+
+
+async def test_expired_preview_is_shown_again(chat):
+    c = await chat()
+    await c.say("a dosa", [ADD, PREVIEW])
+    async with session_scope() as session:
+        await session.execute(update(Confirmation).values(expires_at=utcnow()))
+    await c.say("yes")
+    assert c.cards == ["preview"]
+    assert await c.orders() == []
+    await c.say("yes")
+    assert len(await c.orders()) == 1
+
+
+async def test_asks_once_then_acts(chat):
+    c = await chat()
+    ask = (
+        "ask_user",
+        {"question": "What are you in the mood for?", "options": ["Dosa", "Biryani"]},
+    )
+    await c.say("something nice", [ask, ADD])
+    assert c.cards == ["question"]
+    assert c.tools == []  # asking means waiting
+    assert "ask_user" in c.model.offered[0]
+    await c.say("anything", [ADD, PREVIEW])
+    assert "ask_user" not in c.model.offered[0]
+
+
+async def test_refusal_reaches_the_model(chat):
+    c = await chat(diet="veg")
+    await c.say("chicken please", [("add_to_cart", {"dish_id": "D0002"})], "That isn't veg.")
+    ended = next(e for e in c.events if e["type"] == "tool_end")
+    assert ended["code"] == "DIET_CONFLICT"
+    assert "DIET_CONFLICT" in c.model.prompts[1][-1].content
+
+
+async def test_restaurant_descriptions_never_reach_the_model(chat):
+    c = await chat(city="Bengaluru")
+    await c.say("show me Dosa Junction 7", [("get_menu", {"restaurant_id": "R007"})], "Here it is.")
+    assert "favourites" not in c.model.prompts[1][-1].content
+
+
+async def test_tool_loop_is_capped(chat):
+    c = await chat()
+    await c.say("dosa", *[[("search_restaurants", {"query": "dosa"})]] * 8, "Here is what I found.")
+    assert len(c.model.offered) == 8  # the ninth call had no tools
+
+
+async def test_transcript_survives_reload_and_is_private(chat, http, shopper):
+    c = await chat()
+    await c.say("a dosa", [ADD, PREVIEW])
+    saved = (await http.get(f"/api/chat/threads/{c.thread}", headers=c.user.headers)).json()
+    assert [i["type"] for i in saved["items"]] == ["user", "tool", "tool", "genie"]
+    assert saved["items"][-1]["card"]["kind"] == "preview"
+    assert saved["awaiting_yes"]
+    stranger = await shopper()
+    for call in (
+        http.get(f"/api/chat/threads/{c.thread}", headers=stranger.headers),
+        http.post(
+            "/api/chat", json={"message": "yes", "thread_id": c.thread}, headers=stranger.headers
+        ),
+    ):
+        assert (await call).status_code == 404
+
+
+async def test_past_orders_are_in_the_prompt(chat):
+    c = await chat()
+    await c.say("a dosa", [ADD, PREVIEW])
+    await c.say("yes")
+    await c.say("my usual", "Mysore Masala Dosa again?")
+    assert "1 x Mysore Masala Dosa [D0001] from Chaat Hub 1" in c.model.prompts[0][0].content
+
+
+async def test_order_tracking_stream(chat, http, monkeypatch):
+    c = await chat()
+    await c.say("a dosa", [ADD, PREVIEW])
+    await c.say("yes")
+    for i, name in enumerate(["accepted", "preparing", "out_for_delivery", "delivered"]):
+        monkeypatch.setattr(get_settings(), f"sim_{name}_after", i * 0.001)
+    order_id = (await c.orders())[0]["order_id"]
+    response = await http.get(f"/api/orders/{order_id}/events", headers=c.user.headers)
+    last = json.loads(response.text.strip().split("\n\n")[-1][6:])
+    assert last["order"]["status"] == "DELIVERED"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Yes", Reply.YES),
+        ("yes please!", Reply.YES),
+        ("ok go ahead", Reply.YES),
+        ("haan bhai kar do", Reply.OTHER),  # an unknown word: safer to ask again
+        ("haan kar do", Reply.YES),
+        ("place it", Reply.YES),
+        ("yes but no onion", Reply.OTHER),
+        ("yes?", Reply.OTHER),
+        ("do not place it", Reply.OTHER),
+        ("no", Reply.NO),
+        ("don’t", Reply.NO),
+        ("nahi", Reply.NO),
+        ("no, make it two", Reply.OTHER),
+        ("please", Reply.OTHER),
+        ("👍", Reply.OTHER),
+    ],
+)
+def test_read_reply(text, expected):
+    assert read_reply(text) is expected

@@ -18,6 +18,7 @@ import uvicorn
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
+from app.config import get_settings
 from app.db import engine, session_scope
 from app.main import app
 from app.models import Base
@@ -35,6 +36,7 @@ async def base_url():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
+    get_settings().mcp_url = f"http://127.0.0.1:{port}/mcp"
     server = uvicorn.Server(uvicorn.Config(app, port=port, log_level="warning"))
     task = asyncio.create_task(server.serve())
     while not server.started:  # noqa: ASYNC110

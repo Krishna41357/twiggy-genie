@@ -33,6 +33,17 @@ class Settings(BaseSettings):
     # The dataset README makes `is_open` the rule. Turn this on to also apply `open_hours` (IST).
     enforce_open_hours: bool = False
 
+    # Genie's model: any OpenAI-compatible endpoint (Groq, OpenRouter, OpenAI and so on).
+    llm_base_url: str = "https://openrouter.ai/api/v1"
+    llm_api_key: str = ""
+    llm_model: str = ""
+    # USD per million tokens, for the cost figures. Zero for a free tier.
+    llm_price_in: float = 0
+    llm_price_out: float = 0
+    # Genie reaches the tools over HTTP like any other client. Defaults to this same server.
+    mcp_url: str = "http://127.0.0.1:8000/mcp"
+    chats_per_minute: int = 20
+
     # Seconds after placing at which the simulator reaches each status.
     sim_accepted_after: float = 20
     sim_preparing_after: float = 90
@@ -51,6 +62,12 @@ class Settings(BaseSettings):
             query["ssl"] = sslmode
         query.pop("channel_binding", None)
         return urlunsplit(("postgresql+asyncpg", parts.netloc, parts.path, urlencode(query), ""))
+
+    @property
+    def psycopg_url(self) -> str:
+        """The same database for LangGraph's checkpointer, which uses psycopg."""
+        url = self.database_url.replace("postgresql+asyncpg", "postgresql", 1)
+        return url.replace("?ssl=", "?sslmode=").replace("&ssl=", "&sslmode=")
 
     @model_validator(mode="after")
     def _check(self) -> Self:
