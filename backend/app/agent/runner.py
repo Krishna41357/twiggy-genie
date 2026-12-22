@@ -126,7 +126,11 @@ class Genie:
                         }
                         items.append(tools[call["id"]])
             elif isinstance(message, ToolMessage) and message.tool_call_id in tools:
-                tools[message.tool_call_id].update(message.artifact or {"ok": False})
+                step = tools[message.tool_call_id]
+                if (message.artifact or {}).get("hidden"):
+                    items.remove(step)  # it never ran
+                else:
+                    step.update(message.artifact or {"ok": False})
         return {"items": items, "awaiting_yes": bool(state.values.get("pending"))}
 
 

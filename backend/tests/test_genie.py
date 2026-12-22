@@ -14,6 +14,7 @@ from app.agent.replies import Reply, read_reply
 from app.config import get_settings
 from app.db import session_scope
 from app.models import Confirmation, utcnow
+from tests.helpers import age_order
 
 
 class ScriptedModel(BaseChatModel):
@@ -206,6 +207,73 @@ async def test_another_users_order_stays_hidden(chat):
     print("OWNER", ended["code"], (await owner.orders())[0]["status"])
     assert ended["ok"]
     assert (await owner.orders())[0]["status"] == "PLACED"  # the cancel did nothing
+
+
+async def ordered(chat):
+    """A chat with one placed order, and the model's request to cancel it."""
+    c = await chat()
+    await c.say("a dosa", [ADD, PREVIEW])
+    await c.say("yes")
+    return c, ("cancel_order", {"order_id": (await c.orders())[0]["order_id"]})
+
+
+async def test_cancel_waits_for_yes(chat, http):
+    c, cancel = await ordered(chat)
+    await c.say("cancel my order", [cancel])
+    assert c.cards == ["cancel"]
+    assert "cancel_order" not in c.tools
+    assert (await c.orders())[0]["status"] == "PLACED"
+    saved = (await http.get(f"/api/chat/threads/{c.thread}", headers=c.user.headers)).json()
+    assert "cancel_order" not in [i.get("name") for i in saved["items"]]  # it hasn't run
+    await c.say("yes cancel it")  # the model isn't consulted
+    assert c.tools == ["cancel_order"]
+    assert (await c.orders())[0]["status"] == "CANCELLED"
+
+
+async def test_cancel_can_be_declined_or_dropped(chat):
+    c, cancel = await ordered(chat)
+    await c.say("cancel my order", [cancel])
+    await c.say("no, don't cancel")
+    assert "still on" in c.text
+    await c.say("cancel my order", [cancel])
+    await c.say("how long will it take?", "About 20 minutes.")
+    await c.say("yes", "Yes to what?")  # the old question no longer counts
+    assert (await c.orders())[0]["status"] == "PLACED"
+
+
+async def test_cancel_too_late(chat):
+    c, cancel = await ordered(chat)
+    await c.say("cancel my order", [cancel])
+    await age_order(cancel[1]["order_id"], 100)
+    await c.say("yes")
+    assert "couldn't cancel" in c.text
+    await c.say("cancel it", [cancel], "The kitchen has started.")  # no pointless question
+    assert c.cards == []
+    assert c.tools == ["track_order", "cancel_order"]  # and the second one is refused
+    assert (await c.orders())[0]["status"] == "PREPARING"
+
+
+async def test_cancel_unknown_order_reaches_the_model(chat):
+    c = await chat()
+    await c.say("cancel ord_x", [("cancel_order", {"order_id": "ord_x"})], "No such order.")
+    assert (c.cards, c.text) == ([], "No such order.")
+    assert c.tools == ["track_order"]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("yes", Reply.YES),
+        ("cancel it", Reply.YES),
+        ("haan cancel karo", Reply.YES),
+        ("don't cancel", Reply.NO),
+        ("no", Reply.NO),
+        ("stop", Reply.NO),
+        ("cancel the other one", Reply.OTHER),
+    ],
+)
+def test_read_reply_when_cancelling(text, expected):
+    assert read_reply(text, cancelling=True) is expected
 
 
 async def test_refusal_reaches_the_model(chat):

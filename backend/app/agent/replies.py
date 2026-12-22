@@ -1,4 +1,4 @@
-"""Does this message approve the order? Decided in code, because a model may be too eager.
+"""Does this message approve what Genie just asked? Decided in code, because a model may be too eager.
 
 Every word must be on the list. "Yes" and "haan kar do" pass. "Yes but make it two" doesn't, so
 it goes to the model as an edit, and the edited cart needs a new preview and a new yes.
@@ -28,12 +28,16 @@ class Reply(StrEnum):
     OTHER = "other"
 
 
-def read_reply(text: str) -> Reply:
+def read_reply(text: str, *, cancelling: bool = False) -> Reply:
+    """`cancelling`: the question was "Cancel this order?", so "cancel it" means yes, not no."""
+    yes, yes_core, no_core = YES, YES_CORE, NO_CORE
+    if cancelling:
+        yes, yes_core, no_core = YES | {"cancel"}, YES_CORE | {"cancel"}, NO_CORE - {"cancel"}
     words = set(re.findall(r"[^\W_]+(?:'[^\W_]+)?", text.lower().replace("’", "'")))
     if "?" in text or not words:
         return Reply.OTHER
-    if words <= NO and words & NO_CORE:
+    if words <= NO and words & no_core:
         return Reply.NO
-    if words <= YES and words & YES_CORE:
+    if words <= yes and words & yes_core:
         return Reply.YES
     return Reply.OTHER

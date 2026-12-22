@@ -152,6 +152,18 @@ function Choices({ card, send }: { card: Card; send: (text: string) => void }) {
       </div>
     );
   }
+  if (card.kind === "cancel") {
+    return (
+      <div className="mt-2 flex gap-2">
+        <button className="quiet border-[1.5px] border-chilli bg-white text-chilli" onClick={() => send("Yes")}>
+          Yes, cancel order
+        </button>
+        <button className="quiet" onClick={() => send("No")}>
+          Keep order
+        </button>
+      </div>
+    );
+  }
   return null;
 }
 

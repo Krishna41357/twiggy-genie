@@ -1,14 +1,16 @@
 """Genie's graph.
 
     START -> route -+-> think <-> act -> preview -> END      (the user must reply)
-                    |     |        +--> END                  (asked a question)
+                    |     |        +--> END                  (asked a question, or whether to cancel)
                     |     +-----------> END                  (answered)
                     +-> place ----------> END                (the user said yes)
+                    +-> cancel ---------> END                (the user said yes to cancelling)
                     +-> decline --------> END                (the user said no)
 
 `think` is the only node that calls the model, and the model isn't offered place_order. Only the
 `place` node calls it, and only `route` leads there, when a preview is waiting and the new message
-is a plain yes.
+is a plain yes. The model may ask for cancel_order, but `act` turns that into a question to the user,
+and only the `cancel` node carries it out.
 """
 
 import json
@@ -23,7 +25,14 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Command
 
-from app.agent.prompt import SYSTEM, high_value_text, placed_text, preview_text, situation
+from app.agent.prompt import (
+    SYSTEM,
+    cancel_text,
+    high_value_text,
+    placed_text,
+    preview_text,
+    situation,
+)
 from app.agent.replies import Reply, read_reply
 from app.agent.tools import ToolOutcome, TwiggyTools
 from app.enums import ErrorCode
@@ -55,7 +64,9 @@ ASK_USER = {
 
 
 class GenieState(MessagesState):
-    pending: dict[str, Any] | None  # a preview waiting for a yes: confirmation_id, total, stage
+    # What a yes would do. stage is "preview" or "high_value" (with confirmation_id and total),
+    # or "cancel" (with order_id).
+    pending: dict[str, Any] | None
     asked: bool  # the last reply was a question, so this turn must act
     rounds: int
     cart: dict[str, Any]  # as of the last tool call this turn
@@ -81,6 +92,12 @@ def say(text: str, **card: Any) -> AIMessage:
     """A reply written by code, not by the model. `card` tells the app what to draw."""
     get_stream_writer()({"type": "message", "text": text, "card": card or None})
     return AIMessage(content=text, additional_kwargs={"card": card} if card else {})
+
+
+def not_run(call: dict[str, Any]) -> ToolMessage:
+    """Answer a request that is waiting for the user. Providers reject calls left unanswered."""
+    text = "Not run. Waiting for the user."
+    return ToolMessage(text, tool_call_id=call["id"], name=call["name"], artifact={"hidden": True})
 
 
 async def use_tool(
@@ -136,14 +153,15 @@ def for_model(messages: list[AnyMessage]) -> list[AnyMessage]:
 # ---------- Nodes ----------
 
 
-async def route(state: GenieState) -> Command[Literal["think", "place", "decline"]]:
-    if state.get("pending"):
-        reply = read_reply(state["messages"][-1].text)
+async def route(state: GenieState) -> Command[Literal["think", "place", "cancel", "decline"]]:
+    if pending := state.get("pending"):
+        cancelling = pending["stage"] == "cancel"
+        reply = read_reply(state["messages"][-1].text, cancelling=cancelling)
         if reply is Reply.YES:
-            return Command(goto="place")
+            return Command(goto="cancel" if cancelling else "place")
         if reply is Reply.NO:
             return Command(goto="decline")
-    # Anything else drops the waiting preview, so a later "yes" can't approve an old cart.
+    # Anything else drops what was waiting, so a later "yes" can't approve something old.
     return Command(goto="think", update={"pending": None, "rounds": 0})
 
 
@@ -199,15 +217,13 @@ async def act(state: GenieState, runtime: Run) -> Command[Literal["think", "__en
     allowed = {d["function"]["name"] for d in runtime.context.tools.definitions}
     results: list[AnyMessage] = []
     preview = None
+    to_cancel = None
     cart = state["cart"]
 
     question = next((c for c in calls if c["name"] == "ask_user"), None)
     if question and not state.get("asked"):
         # Asking means waiting, so anything else requested alongside is not run.
-        results = [
-            ToolMessage("Waiting for the user.", tool_call_id=c["id"], name=c["name"])
-            for c in calls
-        ]
+        results = [not_run(call) for call in calls]
         text = question["args"].get("question") or "What would you like to eat?"
         options = question["args"].get("options") or []
         results.append(say(text, kind="question", options=options[:4]))
@@ -223,6 +239,23 @@ async def act(state: GenieState, runtime: Run) -> Command[Literal["think", "__en
                 )
             )
             continue
+        if call["name"] == "cancel_order" and to_cancel is None:
+            # Look the order up first: a question only makes sense if this user can cancel it.
+            order_id = {"order_id": str(call["args"].get("order_id", ""))}
+            lookup = f"{call['id']}_lookup"  # its own step in the trace
+            outcome, message = await use_tool(runtime, "track_order", order_id, lookup)
+            if outcome.ok and outcome.data["can_cancel"]:
+                to_cancel = outcome.data
+                message = not_run(call)
+            elif outcome.ok:  # too late: let the server's own refusal say so
+                _, message = await use_tool(runtime, "cancel_order", order_id, call["id"])
+            else:
+                message.tool_call_id = call["id"]
+            results.append(message)
+            continue
+        if call["name"] == "cancel_order":
+            results.append(not_run(call))  # one question at a time
+            continue
         outcome, message = await use_tool(runtime, call["name"], call["args"], call["id"])
         results.append(message)
         if call["name"] == "preview_order":
@@ -230,6 +263,11 @@ async def act(state: GenieState, runtime: Run) -> Command[Literal["think", "__en
         elif call["name"] in {"add_to_cart", "update_cart_item"}:
             preview = None  # the cart moved on after that preview
             cart = outcome.data if outcome.ok else cart
+    if to_cancel:
+        results.append(say(cancel_text(to_cancel), kind="cancel", order=to_cancel))
+        waiting = {"stage": "cancel", "order_id": to_cancel["order_id"]}
+        update = {"messages": results, "cart": cart, "pending": waiting, "asked": False}
+        return Command(goto=END, update=update)
     if preview is None:
         return Command(goto="think", update={"messages": results, "cart": cart})
     shown = show_preview(preview)
@@ -266,7 +304,19 @@ async def place(state: GenieState, runtime: Run) -> dict[str, Any]:
     return {"messages": [*messages, reply], "pending": None}
 
 
+async def cancel(state: GenieState, runtime: Run) -> dict[str, Any]:
+    order_id = {"order_id": state["pending"]["order_id"]}
+    outcome, messages = await use_tool_from_code(runtime, "cancel_order", order_id)
+    if outcome.ok:
+        text = f"Cancelled. Your order from {outcome.data['restaurant_name']} won't be made."
+    else:  # the kitchen may have started while the question was on screen
+        text = f"I couldn't cancel it. {outcome.data['error']['message']}"
+    return {"messages": [*messages, say(text)], "pending": None}
+
+
 async def decline(state: GenieState) -> dict[str, Any]:
+    if state["pending"]["stage"] == "cancel":
+        return {"messages": [say("Okay, your order is still on.")], "pending": None}
     text = "Okay, I haven't ordered anything. Your cart is still here if you want to change it."
     return {"messages": [say(text)], "pending": None}
 
@@ -277,8 +327,10 @@ def build_graph(checkpointer: Any) -> Any:
     graph.add_node("think", think)
     graph.add_node("act", act)
     graph.add_node("place", place)
+    graph.add_node("cancel", cancel)
     graph.add_node("decline", decline)
     graph.add_edge(START, "route")
     graph.add_edge("place", END)
+    graph.add_edge("cancel", END)
     graph.add_edge("decline", END)
     return graph.compile(checkpointer=checkpointer)

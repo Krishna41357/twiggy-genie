@@ -60,6 +60,7 @@ export type Card =
   | { kind: "preview"; preview: Preview }
   | { kind: "high_value"; total: number }
   | { kind: "question"; options: string[] }
+  | { kind: "cancel"; order: Order }
   | { kind: "order"; order: Order };
 
 export interface ToolStep {

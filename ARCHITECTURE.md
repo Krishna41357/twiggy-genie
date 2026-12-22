@@ -101,12 +101,13 @@ phrasings, so it is the outer layer, not the only one.
 flowchart LR
   Start([message]) --> route
   route -->|preview waiting, plain yes| place --> End([wait for user])
-  route -->|preview waiting, plain no| decline --> End
+  route -->|cancel question waiting, plain yes| cancel --> End
+  route -->|plain no| decline --> End
   route -->|anything else| think
   think -->|answer| End
   think -->|tool calls| act
   act -->|results| think
-  act -->|preview ready, or asked a question| End
+  act -->|preview ready, asked a question,<br/>or asked whether to cancel| End
 ```
 
 Genie is an ordinary MCP client. It connects to `/mcp` with the user's token and can't reach the
@@ -117,6 +118,10 @@ database. `think` is the only node that calls the model.
 is a plain yes. `replies.py` decides that in code: every word must be on a short list, so "haan kar
 do" passes and "yes but make it two" is treated as an edit. Any other message drops the waiting
 preview, so a later "yes" can't approve an old cart.
+
+**Cancelling waits for a yes too.** It can't be undone, so when the model requests `cancel_order`,
+code looks the order up and asks "Cancel this order?" instead. Only the `cancel` node carries it out.
+This checkpoint is Genie's: on `/mcp`, `cancel_order` is a single call, as the brief defines it.
 
 **The preview is written by code** from the server's data, so its items and total are never the
 model's paraphrase.
