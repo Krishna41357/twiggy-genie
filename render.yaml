@@ -2,7 +2,6 @@ services:
   - type: web
     name: twiggy
     runtime: docker
-    rootDir: backend
     healthCheckPath: /health
     envVars:
       - key: ENVIRONMENT
@@ -10,4 +9,10 @@ services:
       - key: JWT_SECRET
         generateValue: true
       - key: DATABASE_URL # the Neon connection string
+        sync: false
+      - key: LLM_BASE_URL # any OpenAI-compatible endpoint
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_MODEL
         sync: false

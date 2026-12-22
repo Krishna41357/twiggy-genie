@@ -32,3 +32,22 @@ jobs:
           PGPASSWORD=twiggy createdb -h localhost -U twiggy migrations
           uv run alembic upgrade head
           uv run alembic check
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run build
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up --build --detach --wait --wait-timeout 300 db backend
+      - run: curl --fail --retry 20 --retry-all-errors --retry-delay 2 http://localhost:8000/health
+      - run: curl --fail http://localhost:8000/ | grep "Twiggy Genie"

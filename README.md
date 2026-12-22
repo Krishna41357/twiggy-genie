@@ -7,14 +7,14 @@ Order food from any AI assistant, safely. Built for India AI Open, Round 2 (AI E
 | Commerce API (`/api`) | Done |
 | MCP server (`/mcp`), 8 required tools plus `update_cart_item` | Done |
 | Guardrails enforced on the server | Done |
-| Genie web agent | Next |
+| Genie agent and web app (`/`), with live order tracking | Done |
 | Evals | Next |
 
 How it works, module by module: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Run it
 
-With Docker: `docker compose up --build`, then open http://localhost:8000/docs.
+With Docker: `docker compose up --build`, then open http://localhost:8000. The API docs are at `/docs`.
 
 Without Docker you need [uv](https://docs.astral.sh/uv/) and a Postgres:
 
@@ -26,6 +26,15 @@ uv run alembic upgrade head
 uv run python -m app.seed     # 120 restaurants, 3,000 dishes
 uv run uvicorn app.main:app --reload
 ```
+
+The web app, in a second terminal: `cd frontend && npm install && npm run dev`, then open
+http://localhost:5173.
+
+### Give Genie a model
+
+Genie works with any OpenAI-compatible endpoint that supports tool calling, such as Groq or
+OpenRouter. Set `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL` in `backend/.env`. Everything except
+the chat works without them.
 
 Tests use a second, empty database, which they wipe on each run:
 
@@ -114,5 +123,6 @@ codes are in [`enums.py`](backend/app/enums.py).
 
 ## Deploy
 
-`render.yaml` deploys the backend on Render. Set `DATABASE_URL` to a Neon connection string; the
-JWT secret is generated. Each start applies migrations and reloads the dataset.
+`render.yaml` deploys everything on Render. Set `DATABASE_URL` to a Neon connection string; the
+JWT secret is generated. Set the three `LLM_*` values for Genie. One service runs the API, MCP and
+the web app. Each start applies migrations and reloads the dataset.

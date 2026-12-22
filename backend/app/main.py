@@ -3,10 +3,12 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, select
 
 from app.agent.runner import open_genie
@@ -18,6 +20,8 @@ from app.errors import TwiggyError
 from app.mcp_server import build_mcp_app
 from app.models import Dish, Restaurant
 from app.services.lifecycle import run_simulator
+
+WEB_APP = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
 
 def create_app() -> FastAPI:
@@ -61,6 +65,13 @@ def create_app() -> FastAPI:
     app.include_router(accounts.router)
     app.include_router(commerce.router)
     app.include_router(chat.router)
+    if WEB_APP.exists():  # built by the Dockerfile; in development Vite serves it instead
+        app.mount("/assets", StaticFiles(directory=WEB_APP / "assets"))
+
+        @app.get("/", include_in_schema=False)
+        async def web_app() -> FileResponse:
+            return FileResponse(WEB_APP / "index.html")
+
     app.mount("/", mcp_app)  # last, because it matches everything
     return app
 
