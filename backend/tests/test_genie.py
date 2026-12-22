@@ -32,6 +32,8 @@ class ScriptedModel(BaseChatModel):
     def _generate(self, messages, stop=None, run_manager=None, **_):
         self.prompts.append(messages)
         step = self.script.pop(0)
+        if callable(step):
+            step = step(messages)
         if isinstance(step, str):
             reply = AIMessage(step)
         else:

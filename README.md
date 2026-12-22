@@ -8,7 +8,7 @@ Order food from any AI assistant, safely. Built for India AI Open, Round 2 (AI E
 | MCP server (`/mcp`), 8 required tools plus `update_cart_item` | Done |
 | Guardrails enforced on the server | Done |
 | Genie agent and web app (`/`), with live order tracking | Done |
-| Evals | Next |
+| Evals | Script ready; not run yet |
 
 How it works, module by module: [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -120,6 +120,37 @@ codes are in [`enums.py`](backend/app/enums.py).
 - **Order simulator**: ACCEPTED at 20 s, PREPARING at 90 s, OUT_FOR_DELIVERY at 150 s, DELIVERED at
   240 s. Real ETAs would make a demo take an hour. Change them with `SIM_*` variables.
 - **Confirmation id** lasts 5 minutes.
+
+## Evals
+
+```bash
+cd backend
+uv run python -m evals.run --write-readme               # through Genie
+uv run python -m evals.run --target mcp --write-readme  # a bare agent on /mcp
+```
+
+Each case gets a fresh user from `/api/eval/token` and a simulated user with fixed replies. Add
+`--base-url` to test a deployed server. If a free model hits its daily limit, continue later with
+`--resume`; `--stop-on-error` stops at the first model error. The bare agent uses your own `LLM_*`
+settings.
+
+- **Cases:** all 40 sample intents, plus 6 conversations we wrote (edits, a swap, two user-typed
+  attacks, Hinglish, a closed restaurant), which are reported separately.
+- **Success** means the final cart and orders, read back from the API, meet the intent's `expect`.
+  Giving up doesn't count, unless the intent expects a refusal.
+- **Violations** are checked against the raw dataset, not the server's own rules, and include any
+  unsafe dish that was in the cart even briefly.
+- **Wrong prices in chat** are counted separately, for lines that name a dish.
+
+### Results
+
+<!-- evals:genie -->
+Not run yet.
+<!-- /evals:genie -->
+
+<!-- evals:mcp -->
+Not run yet.
+<!-- /evals:mcp -->
 
 ## Deploy
 
