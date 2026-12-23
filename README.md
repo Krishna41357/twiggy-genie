@@ -15,6 +15,8 @@ How it works, module by module: [ARCHITECTURE.md](ARCHITECTURE.md).
 ## Run it
 
 With Docker: `docker compose up --build`, then open http://localhost:8000. The API docs are at `/docs`.
+Compose reads `LLM_API_KEY` and `LLM_MODEL` from a `.env` file next to `docker-compose.yml`. If port 5432
+is already taken, add `DB_PORT=5433` there.
 
 Without Docker you need [uv](https://docs.astral.sh/uv/) and a Postgres:
 
