@@ -102,6 +102,7 @@ flowchart LR
   Start([message]) --> route
   route -->|preview waiting, plain yes| place --> End([wait for user])
   route -->|cancel question waiting, plain yes| cancel --> End
+  route -->|over-limit question waiting, plain yes| raise_limit --> End
   route -->|plain no| decline --> End
   route -->|anything else| think
   think -->|answer| End
@@ -122,6 +123,21 @@ preview, so a later "yes" can't approve an old cart.
 **Cancelling waits for a yes too.** It can't be undone, so when the model requests `cancel_order`,
 code looks the order up and asks "Cancel this order?" instead. Only the `cancel` node carries it out.
 This checkpoint is Genie's: on `/mcp`, `cancel_order` is a single call, as the brief defines it.
+
+**Spending limits come from the profile and the chat.** `GenieState` holds both. `profile_budget` is
+refreshed from the profile on every message, so a change made mid-chat counts at once. `chat_limit` is
+what the user typed, such as "under 150" or "300 ke andar". `limits.py` reads it with fixed patterns,
+not the model. A newer number replaces it, and a placed order or "price doesn't matter" clears it.
+`chat_limit` applies if there is one, otherwise `profile_budget`.
+
+- Over `chat_limit`, Genie stops and asks whether to raise it. That yes only raises the limit. Placing
+  the order needs its own yes to a preview.
+- Over `profile_budget` only, the preview carries a warning. It is a usual budget, not a maximum.
+
+This came from an eval failure: asked for a dessert under ₹150 in a city with none, Genie offered a
+₹319 thali and ordered it on the next "yes". `Order` needs no new column, because the check happens
+before an order exists. Two limits remain: an unusual wording can be missed, and other MCP clients have
+to compare the total in `preview_order` with what their user said.
 
 **The preview is written by code** from the server's data, so its items and total are never the
 model's paraphrase.

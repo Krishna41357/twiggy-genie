@@ -67,7 +67,7 @@ class Genie:
             async with connect(token) as tools:
                 context = Context(model.get_model(), tools, profile, history)
                 async for event in self._graph.astream(
-                    {"messages": [HumanMessage(text)]},
+                    {"messages": [HumanMessage(text)], "profile_budget": profile.default_budget},
                     {"configurable": {"thread_id": thread_id}, "recursion_limit": 40},
                     context=context,
                     stream_mode="custom",
