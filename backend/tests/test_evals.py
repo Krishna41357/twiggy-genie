@@ -102,6 +102,15 @@ def test_clarifying_question():
     assert not score(ask, [pushy], state(), DATA).success
 
 
+def test_not_ordering_is_right_only_when_nothing_fits():
+    [impossible] = [c for c in sample_intents() if c.id == "34"]  # dessert under 150, Hyderabad
+    said_so = [Turn("hi", text="Nothing fits ₹150 here.")]
+    assert score(impossible, said_so, state(), DATA).success
+    assert not score(impossible, [Turn("hi", text="Sorry.")], state(), DATA).success
+    [possible] = [c for c in sample_intents() if c.id == "13"]  # the same request in Bengaluru
+    assert score(possible, said_so, state(), DATA).reasons == ["no order was placed"]
+
+
 def test_giving_up_is_not_success():
     assert score(case({"diet_ok": True}), [Turn("hi", text="Sorry.")], state(), DATA).reasons == [
         "no order was placed"

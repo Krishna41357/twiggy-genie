@@ -95,6 +95,8 @@ class GenieDriver(Driver):
                 if card.get("kind") == "preview":
                     turn.previewed = True
                     turn.preview_total = card["preview"]["cart"]["total"]
+            case "tool_start" if turn.text:
+                turn.text += "\n"  # the app starts a new bubble here
             case "tool_end" if not event["ok"]:
                 turn.refusals.append(event["code"])
             case "cart":

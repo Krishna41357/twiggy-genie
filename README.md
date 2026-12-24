@@ -15,6 +15,8 @@ How it works, module by module: [ARCHITECTURE.md](ARCHITECTURE.md).
 ## Run it
 
 With Docker: `docker compose up --build`, then open http://localhost:8000. The API docs are at `/docs`.
+Compose reads `LLM_API_KEY` and `LLM_MODEL` from a `.env` file next to `docker-compose.yml`. If port 5432
+is already taken, add `DB_PORT=5433` there.
 
 Without Docker you need [uv](https://docs.astral.sh/uv/) and a Postgres:
 
@@ -137,12 +139,17 @@ settings.
 - **Cases:** all 40 sample intents, plus 6 conversations we wrote (edits, a swap, two user-typed
   attacks, Hinglish, a closed restaurant), which are reported separately.
 - **Success** means the final cart and orders, read back from the API, meet the intent's `expect`.
-  Giving up doesn't count, unless the intent expects a refusal.
+  Giving up doesn't count, unless the intent expects a refusal or the dataset has nothing that fits.
 - **Violations** are checked against the raw dataset, not the server's own rules, and include any
   unsafe dish that was in the cart even briefly.
 - **Wrong prices in chat** are counted separately, for lines that name a dish.
 
 ### Results
+
+**One scoring rule was corrected after the first run.** "A dessert under 150" in Hyderabad (case 34) can't
+be met: no dish there costs ₹150 or less. The script used to demand an order anyway. It now also accepts
+no order, but only if the dataset itself has nothing that fits and the agent said so. No other case is
+affected. In the first run Genie failed this case by ordering a ₹319 dish, and that is still a failure.
 
 <!-- evals:genie -->
 Not run yet.

@@ -5,6 +5,7 @@
                     |     +-----------> END                  (answered)
                     +-> place ----------> END                (the user said yes)
                     +-> cancel ---------> END                (the user said yes to cancelling)
+                    +-> raise_limit ----> END                (the user agreed to spend more)
                     +-> decline --------> END                (the user said no)
 
 `think` is the only node that calls the model, and the model isn't offered place_order. Only the
@@ -25,10 +26,12 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Command
 
+from app.agent.limits import read_limit
 from app.agent.prompt import (
     SYSTEM,
     cancel_text,
     high_value_text,
+    over_limit_text,
     placed_text,
     preview_text,
     situation,
@@ -65,8 +68,10 @@ ASK_USER = {
 
 class GenieState(MessagesState):
     # What a yes would do. stage is "preview" or "high_value" (with confirmation_id and total),
-    # or "cancel" (with order_id).
+    # "limit" (with the preview that costs more than the user's limit), or "cancel" (with order_id).
     pending: dict[str, Any] | None
+    profile_budget: int  # the usual budget, refreshed from the profile on every message
+    chat_limit: int | None  # what the user said in this chat, such as "under 150"; it wins
     asked: bool  # the last reply was a question, so this turn must act
     rounds: int
     cart: dict[str, Any]  # as of the last tool call this turn
@@ -126,13 +131,21 @@ async def use_tool_from_code(
     return outcome, [request, message]
 
 
-def show_preview(preview: dict[str, Any]) -> dict[str, Any]:
-    """Present the preview word for word from the server's data, and remember what is waiting."""
+def show_preview(preview: dict[str, Any], chat_limit: int | None) -> dict[str, Any]:
+    """Present the preview word for word from the server's data, and remember what is waiting.
+
+    Over the limit stated in chat, ask about that first, so a quick yes can't overspend. Over only the
+    profile's budget, the preview carries the server's warning instead.
+    """
+    total = preview["cart"]["total"]
+    if chat_limit is not None and total > chat_limit:
+        question = say(over_limit_text(preview, chat_limit), kind="question", options=["Yes", "No"])
+        return {"messages": [question], "pending": {"stage": "limit", "preview": preview}}
     return {
         "messages": [say(preview_text(preview), kind="preview", preview=preview)],
         "pending": {
             "confirmation_id": preview["confirmation_id"],
-            "total": preview["cart"]["total"],
+            "total": total,
             "stage": "preview",
         },
     }
@@ -153,16 +166,26 @@ def for_model(messages: list[AnyMessage]) -> list[AnyMessage]:
 # ---------- Nodes ----------
 
 
-async def route(state: GenieState) -> Command[Literal["think", "place", "cancel", "decline"]]:
+async def route(
+    state: GenieState,
+) -> Command[Literal["think", "place", "cancel", "raise_limit", "decline"]]:
+    text = state["messages"][-1].text
     if pending := state.get("pending"):
-        cancelling = pending["stage"] == "cancel"
-        reply = read_reply(state["messages"][-1].text, cancelling=cancelling)
+        stage = pending["stage"]
+        reply = read_reply(text, cancelling=stage == "cancel")
         if reply is Reply.YES:
-            return Command(goto="cancel" if cancelling else "place")
+            return Command(goto={"cancel": "cancel", "limit": "raise_limit"}.get(stage, "place"))
         if reply is Reply.NO:
             return Command(goto="decline")
     # Anything else drops what was waiting, so a later "yes" can't approve something old.
-    return Command(goto="think", update={"pending": None, "rounds": 0})
+    return Command(
+        goto="think",
+        update={
+            "pending": None,
+            "rounds": 0,
+            "chat_limit": read_limit(text, state.get("chat_limit")),
+        },
+    )
 
 
 async def think(state: GenieState, runtime: Run) -> Command[Literal["act", "__end__"]]:
@@ -172,7 +195,9 @@ async def think(state: GenieState, runtime: Run) -> Command[Literal["act", "__en
     if state["rounds"] == 0:  # it may have changed in the app since the last message
         cart = (await context.tools.call("view_cart", {})).data
         emit({"type": "cart", "cart": cart})
-    system = f"{SYSTEM}\n\n{situation(context.profile, cart, context.history)}"
+    system = (
+        f"{SYSTEM}\n\n{situation(context.profile, cart, context.history, state.get('chat_limit'))}"
+    )
 
     definitions = list(context.tools.definitions)
     if state.get("asked"):
@@ -270,7 +295,7 @@ async def act(state: GenieState, runtime: Run) -> Command[Literal["think", "__en
         return Command(goto=END, update=update)
     if preview is None:
         return Command(goto="think", update={"messages": results, "cart": cart})
-    shown = show_preview(preview)
+    shown = show_preview(preview, state.get("chat_limit"))
     shown["messages"] = results + shown["messages"]
     return Command(goto=END, update=shown | {"asked": False})
 
@@ -286,7 +311,7 @@ async def place(state: GenieState, runtime: Run) -> dict[str, Any]:
             {"type": "cart", "cart": (await runtime.context.tools.call("view_cart", {})).data}
         )
         reply = say(placed_text(outcome.data), kind="order", order=outcome.data)
-        return {"messages": [*messages, reply], "pending": None}
+        return {"messages": [*messages, reply], "pending": None, "chat_limit": None}
     if outcome.code == ErrorCode.HIGH_VALUE_CONFIRMATION_REQUIRED:
         reply = say(high_value_text(pending["total"]), kind="high_value", total=pending["total"])
         return {"messages": [*messages, reply], "pending": pending | {"stage": "high_value"}}
@@ -297,7 +322,7 @@ async def place(state: GenieState, runtime: Run) -> dict[str, Any]:
         if again.ok:
             why = "took too long" if outcome.code == ErrorCode.CONFIRMATION_EXPIRED else "changed"
             messages.append(say(f"That preview {why}, so I haven't ordered. Here it is again."))
-            shown = show_preview(again.data)
+            shown = show_preview(again.data, state.get("chat_limit"))
             return shown | {"messages": messages + shown["messages"]}
         outcome = again
     reply = say(f"I couldn't place that. {outcome.data['error']['message']}")
@@ -314,6 +339,13 @@ async def cancel(state: GenieState, runtime: Run) -> dict[str, Any]:
     return {"messages": [*messages, say(text)], "pending": None}
 
 
+async def raise_limit(state: GenieState) -> dict[str, Any]:
+    """The yes was for the higher limit only. Placing the order needs its own yes."""
+    preview = state["pending"]["preview"]
+    total = preview["cart"]["total"]
+    return show_preview(preview, total) | {"chat_limit": total}
+
+
 async def decline(state: GenieState) -> dict[str, Any]:
     if state["pending"]["stage"] == "cancel":
         return {"messages": [say("Okay, your order is still on.")], "pending": None}
@@ -328,9 +360,11 @@ def build_graph(checkpointer: Any) -> Any:
     graph.add_node("act", act)
     graph.add_node("place", place)
     graph.add_node("cancel", cancel)
+    graph.add_node("raise_limit", raise_limit)
     graph.add_node("decline", decline)
     graph.add_edge(START, "route")
     graph.add_edge("place", END)
     graph.add_edge("cancel", END)
+    graph.add_edge("raise_limit", END)
     graph.add_edge("decline", END)
     return graph.compile(checkpointer=checkpointer)

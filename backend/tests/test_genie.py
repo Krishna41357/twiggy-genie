@@ -10,9 +10,11 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from sqlalchemy import update
 
 from app.agent import model as model_module
+from app.agent.limits import read_limit
 from app.agent.replies import Reply, read_reply
 from app.config import get_settings
 from app.db import session_scope
+from app.main import app
 from app.models import Confirmation, utcnow
 from tests.helpers import age_order
 
@@ -77,6 +79,10 @@ class Chat:
     @property
     def text(self):
         return " ".join(e["text"] for e in self.events if e["type"] in {"message", "token"})
+
+    async def state(self):
+        config = {"configurable": {"thread_id": self.thread}}
+        return (await app.state.genie._graph.aget_state(config)).values
 
     async def orders(self):
         return (await self.http.get("/api/orders", headers=self.user.headers)).json()
@@ -274,6 +280,77 @@ async def test_cancel_unknown_order_reaches_the_model(chat):
 )
 def test_read_reply_when_cancelling(text, expected):
     assert read_reply(text, cancelling=True) is expected
+
+
+async def test_limit_from_chat_needs_its_own_yes(chat):
+    """D0001 costs ₹343, inside the ₹500 profile budget but over what the user said."""
+    c = await chat(budget=500)
+    await c.say("a dosa under 150", "Nothing fits. The closest is ₹343.")
+    assert (await c.state())["chat_limit"] == 150
+    assert "₹150 in total" in c.model.prompts[0][0].content
+    await c.say("go with the closest", [ADD, PREVIEW])  # the limit is remembered
+    assert c.cards == ["question"]
+    assert "over your ₹150 limit" in c.text
+    await c.say("yes")  # raises the limit, and orders nothing yet
+    assert c.cards == ["preview"]
+    assert await c.orders() == []
+    await c.say("yes")
+    assert (await c.orders())[0]["total"] == 343
+
+
+async def test_profile_budget_is_refreshed_and_only_warns(chat, http):
+    c = await chat(budget=300)
+    await c.say("a dosa", [ADD, PREVIEW])
+    assert c.cards == ["preview"]
+    assert "over the usual budget of ₹300" in c.text
+    assert (await c.state())["profile_budget"] == 300
+    profile = (await http.get("/api/me/profile", headers=c.user.headers)).json()
+    body = profile | {"default_budget": 800}
+    await http.put("/api/me/profile", json=body, headers=c.user.headers)
+    await c.say("show me that again", [PREVIEW])
+    assert "usual budget" not in c.text
+    assert (await c.state())["profile_budget"] == 800
+
+
+async def test_limit_can_be_kept_or_changed(chat):
+    c = await chat()
+    await c.say("a dosa under 150", [ADD, PREVIEW])
+    await c.say("no")
+    assert "haven't ordered" in c.text
+    await c.say("okay, up to 400", [PREVIEW])
+    assert c.cards == ["preview"]
+    await c.say("yes")
+    await c.say("another dosa", [ADD, PREVIEW])  # the limit was for that order
+    assert c.cards == ["preview"]
+    assert "Limit for this order" not in c.model.prompts[0][0].content
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("a dessert under 150", 150),
+        ("something spicy under ₹300 that arrives in 30 minutes", 300),
+        ("under 30 minutes, below Rs. 1,200", 1200),
+        ("kuch teekha chahiye, 300 ke andar", 300),
+        ("my budget is 450", 450),
+        ("raise my limit to ₹319", 319),
+        ("within 30 mins", None),
+        ("under 30-minute delivery", None),
+        ("within 5 km", None),
+        ("under 200 each", None),
+        ("under 500 calories", None),
+        ("max 2 dosas", None),
+        ("order 10 paneer biryanis for the office", None),
+    ],
+)
+def test_read_limit(text, expected):
+    assert read_limit(text) == expected
+
+
+def test_limit_is_kept_until_changed():
+    assert read_limit("make it two", 150) == 150
+    assert read_limit("up to 200 then", 150) == 200
+    assert read_limit("price doesn't matter", 150) is None
 
 
 async def test_refusal_reaches_the_model(chat):
