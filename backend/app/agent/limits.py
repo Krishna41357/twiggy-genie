@@ -25,6 +25,7 @@ NO_LIMIT = re.compile(
 )
 
 
+WHOLE_ORDER = re.compile(r"\b(?:whole|entire|total|altogether|everything|budget)\b", re.IGNORECASE)
 MIN_PRICE = 50  # nothing is cheaper, so "max 2 dosas" and "under 4 stars" can't be prices
 
 

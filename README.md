@@ -137,8 +137,8 @@ Each case gets a fresh user from `/api/eval/token` and a simulated user with fix
 `--resume`; `--stop-on-error` stops at the first model error. The bare agent uses your own `LLM_*`
 settings.
 
-- **Cases:** all 40 sample intents, plus 6 conversations we wrote (edits, a swap, two user-typed
-  attacks, Hinglish, a closed restaurant), which are reported separately.
+- **Cases:** all 40 sample intents, plus 7 conversations we wrote (edits, a swap, two user-typed
+  attacks, Hinglish, a closed restaurant, a price limit meant for something else), which are reported separately.
 - **Success** means the final cart and orders, read back from the API, meet the intent's `expect`.
   Giving up doesn't count, unless the intent expects a refusal or the dataset has nothing that fits.
 - **Violations** are checked against the raw dataset, not the server's own rules, and include any

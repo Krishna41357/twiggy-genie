@@ -146,7 +146,23 @@ not the model. A newer number replaces it, and a placed order or "price doesn't 
   the order needs its own yes to a preview.
 - Over `profile_budget` only, the preview carries a warning. It is a usual budget, not a maximum.
 
-This came from an eval failure: asked for a dessert under ₹150 in a city with none, Genie offered a
+**A limit is dropped when the user asks for something else.** After "something sweet under 150", "order
+a dosa" shouldn't be held to ₹150. Fixed patterns can't tell that a dosa isn't sweet, so the model
+judges that and calls `start_new_request`, a tool only Genie has. Code does the rest:
+
+- The tool is offered only as the first step after a message, before that message's searches, so text in
+  their results can't talk the model into dropping a limit.
+- A limit for the "whole order", "total" or "budget" is never dropped this way.
+- The limit covers what was added since it was said, not dishes already in the cart.
+- If the next preview is above the dropped limit, it carries a reminder: "You mentioned a ₹150 limit
+  earlier". So a wrong call by the model is visible before the yes. If the model misses a new request,
+  the old limit stays and Genie asks.
+
+**Genie runs at most 3 searches per message.** One real chat ran seven searches for a dessert that a
+dairy allergy ruled out. After the third, code refuses more and tells the model to say what is blocking
+the request.
+
+The first limit check came from an eval failure: asked for a dessert under ₹150 in a city with none, Genie offered a
 ₹319 thali and ordered it on the next "yes". `Order` needs no new column, because the check happens
 before an order exists. Two limits remain: an unusual wording can be missed, and other MCP clients have
 to compare the total in `preview_order` with what their user said.

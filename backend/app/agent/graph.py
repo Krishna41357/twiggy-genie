@@ -28,7 +28,7 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Command
 
-from app.agent.limits import read_limit
+from app.agent.limits import WHOLE_ORDER, read_limit
 from app.agent.prompt import (
     SYSTEM,
     cancel_text,
@@ -44,6 +44,11 @@ from app.enums import ErrorCode
 from app.schemas import OrderOut, ProfileOut
 
 MAX_ROUNDS = 8  # model calls per message
+MAX_SEARCHES = 3  # per message
+SEARCHED_ENOUGH = (
+    "Not run. That's enough searching for one message. Tell the user what you found, or what is "
+    "blocking it, such as an allergy, the price limit or closed restaurants."
+)
 KEEP_RESULTS_FOR_TURNS = 2  # older tool results are dropped from what the model reads
 
 ASK_USER = {
@@ -73,12 +78,28 @@ ASK_USER = {
 CANCEL_BUTTON = re.compile(r"Cancel my order (ord_[\w-]+)")
 
 
+# Offered only as the first step after a message, when an older limit may no longer apply. The model
+# judges the meaning; code decides what happens to the limit.
+NEW_REQUEST = {
+    "type": "function",
+    "function": {
+        "name": "start_new_request",
+        "description": "The user now wants a different food from the one their price limit was for. "
+        "Not for another option, a swap or a change to the same request.",
+        "parameters": {"type": "object", "properties": {}},
+    },
+}
+
+
 class GenieState(MessagesState):
     # What a yes would do. stage is "preview" or "high_value" (with confirmation_id and total),
     # "limit" (with the preview that costs more than the user's limit), or "cancel" (with order_id).
     pending: dict[str, Any] | None
     profile_budget: int  # the usual budget, refreshed from the profile on every message
     chat_limit: int | None  # what the user said in this chat, such as "under 150"; it wins
+    whole_order: bool  # the limit covers the whole order, so a new request doesn't drop it
+    before_limit: list[str]  # dishes already in the cart when it was said, so it isn't about them
+    old_limit: int | None  # dropped by a new request, kept to remind the user
     asked: bool  # the last reply was a question, so this turn must act
     rounds: int
     cart: dict[str, Any]  # as of the last tool call this turn
@@ -106,9 +127,8 @@ def say(text: str, **card: Any) -> AIMessage:
     return AIMessage(content=text, additional_kwargs={"card": card} if card else {})
 
 
-def not_run(call: dict[str, Any]) -> ToolMessage:
-    """Answer a request that is waiting for the user. Providers reject calls left unanswered."""
-    text = "Not run. Waiting for the user."
+def not_run(call: dict[str, Any], text: str = "Not run. Waiting for the user.") -> ToolMessage:
+    """Answer a request without running a tool. Providers reject calls left unanswered."""
     return ToolMessage(text, tool_call_id=call["id"], name=call["name"], artifact={"hidden": True})
 
 
@@ -138,16 +158,39 @@ async def use_tool_from_code(
     return outcome, [request, message]
 
 
-def show_preview(preview: dict[str, Any], chat_limit: int | None) -> dict[str, Any]:
+def searches_this_turn(messages: list[AnyMessage]) -> int:
+    start = max(i for i, m in enumerate(messages) if isinstance(m, HumanMessage))
+    asked = [c["name"] for m in messages[start:] if isinstance(m, AIMessage) for c in m.tool_calls]
+    return asked.count("search_restaurants")
+
+
+def limited_items(cart: dict[str, Any], state: GenieState) -> list[dict[str, Any]]:
+    """The lines a chat limit is about: what was added since, or everything if nothing was."""
+    before = state.get("before_limit") or []
+    return [i for i in cart["items"] if i["dish_id"] not in before] or cart["items"]
+
+
+def limit_may_be_old(state: GenieState) -> bool:
+    said = next(m.text for m in reversed(state["messages"]) if isinstance(m, HumanMessage))
+    has_item_limit = state.get("chat_limit") is not None and not state.get("whole_order")
+    return has_item_limit and read_limit(said) is None
+
+
+def show_preview(preview: dict[str, Any], state: GenieState) -> dict[str, Any]:
     """Present the preview word for word from the server's data, and remember what is waiting.
 
     Over the limit stated in chat, ask about that first, so a quick yes can't overspend. Over only the
     profile's budget, the preview carries the server's warning instead.
     """
     total = preview["cart"]["total"]
-    if chat_limit is not None and total > chat_limit:
-        question = say(over_limit_text(preview, chat_limit), kind="question", options=["Yes", "No"])
+    limit, old_limit = state.get("chat_limit"), state.get("old_limit")
+    items = limited_items(preview["cart"], state)
+    if limit is not None and sum(i["line_total"] for i in items) > limit:
+        question = say(over_limit_text(items, limit), kind="question", options=["Yes", "No"])
         return {"messages": [question], "pending": {"stage": "limit", "preview": preview}}
+    if old_limit is not None and total > old_limit:
+        reminder = f"You mentioned a ₹{old_limit:,} limit earlier, for a different request."
+        preview = preview | {"warnings": [*preview["warnings"], reminder]}
     return {
         "messages": [say(preview_text(preview), kind="preview", preview=preview)],
         "pending": {
@@ -177,6 +220,13 @@ def for_model(messages: list[AnyMessage]) -> list[AnyMessage]:
     ]
 
 
+def new_limit(text: str, state: GenieState) -> dict[str, Any]:
+    if read_limit(text) is None:
+        return {"chat_limit": read_limit(text, state.get("chat_limit"))}
+    whole_order = bool(WHOLE_ORDER.search(text))
+    return {"chat_limit": read_limit(text), "whole_order": whole_order, "old_limit": None}
+
+
 # ---------- Nodes ----------
 
 
@@ -196,11 +246,7 @@ async def route(
     # Anything else drops what was waiting, so a later "yes" can't approve something old.
     return Command(
         goto="think",
-        update={
-            "pending": None,
-            "rounds": 0,
-            "chat_limit": read_limit(text, state.get("chat_limit")),
-        },
+        update={"pending": None, "rounds": 0} | new_limit(text, state),
     )
 
 
@@ -208,9 +254,13 @@ async def think(state: GenieState, runtime: Run) -> Command[Literal["act", "__en
     context = runtime.context
     emit = get_stream_writer()
     cart = state.get("cart") or {}
+    before = {}
     if state["rounds"] == 0:  # it may have changed in the app since the last message
         cart = (await context.tools.call("view_cart", {})).data
         emit({"type": "cart", "cart": cart})
+        if read_limit(state["messages"][-1].text) is not None:
+            in_cart = [i["dish_id"] for i in cart.get("items", [])]
+            before = {"before_limit": [] if state["whole_order"] else in_cart}
     system = (
         f"{SYSTEM}\n\n{situation(context.profile, cart, context.history, state.get('chat_limit'))}"
     )
@@ -220,6 +270,10 @@ async def think(state: GenieState, runtime: Run) -> Command[Literal["act", "__en
         system += "\nYou just asked a question. Don't ask another. Pick a good default and say so."
     else:
         definitions.append(ASK_USER)
+    if state["rounds"] == 0 and limit_may_be_old(state):
+        definitions.append(NEW_REQUEST)
+        system += "\nThe limit is from an earlier message. If this one asks for a different food, "
+        system += "call start_new_request first."
     model: Any = context.model
     if state["rounds"] < MAX_ROUNDS:
         model = model.bind_tools(definitions)
@@ -245,7 +299,7 @@ async def think(state: GenieState, runtime: Run) -> Command[Literal["act", "__en
                 **{k: reply.usage_metadata[k] for k in ("input_tokens", "output_tokens")},
             }
         )
-    update = {"messages": [message], "rounds": state["rounds"] + 1, "cart": cart}
+    update = {"messages": [message], "rounds": state["rounds"] + 1, "cart": cart} | before
     if message.tool_calls:
         return Command(goto="act", update=update)
     if not message.content:
@@ -260,6 +314,8 @@ async def act(state: GenieState, runtime: Run) -> Command[Literal["think", "__en
     preview = None
     to_cancel = None
     cart = state["cart"]
+    limits: dict[str, Any] = {}
+    searches = searches_this_turn(state["messages"][:-1])
 
     question = next((c for c in calls if c["name"] == "ask_user"), None)
     if question and not state.get("asked"):
@@ -271,6 +327,15 @@ async def act(state: GenieState, runtime: Run) -> Command[Literal["think", "__en
         return Command(goto=END, update={"messages": results, "asked": True})
 
     for call in calls:  # in order: a preview must see the adds before it
+        if call["name"] == "start_new_request" and state["rounds"] == 1 and limit_may_be_old(state):
+            limits = {"chat_limit": None, "old_limit": state["chat_limit"]}
+            results.append(not_run(call, "Done. The earlier price limit no longer applies."))
+            continue
+        if call["name"] == "search_restaurants":
+            searches += 1
+            if searches > MAX_SEARCHES:
+                results.append(not_run(call, SEARCHED_ENOUGH))
+                continue
         if call["name"] not in allowed:
             results.append(
                 ToolMessage(
@@ -307,12 +372,12 @@ async def act(state: GenieState, runtime: Run) -> Command[Literal["think", "__en
     if to_cancel:
         shown = show_cancel(to_cancel)
         shown["messages"] = results + shown["messages"]
-        return Command(goto=END, update=shown | {"cart": cart, "asked": False})
+        return Command(goto=END, update=shown | limits | {"cart": cart, "asked": False})
     if preview is None:
-        return Command(goto="think", update={"messages": results, "cart": cart})
-    shown = show_preview(preview, state.get("chat_limit"))
+        return Command(goto="think", update={"messages": results, "cart": cart} | limits)
+    shown = show_preview(preview, state | limits)
     shown["messages"] = results + shown["messages"]
-    return Command(goto=END, update=shown | {"asked": False})
+    return Command(goto=END, update=shown | limits | {"asked": False})
 
 
 async def place(state: GenieState, runtime: Run) -> dict[str, Any]:
@@ -326,7 +391,12 @@ async def place(state: GenieState, runtime: Run) -> dict[str, Any]:
             {"type": "cart", "cart": (await runtime.context.tools.call("view_cart", {})).data}
         )
         reply = say(placed_text(outcome.data), kind="order", order=outcome.data)
-        return {"messages": [*messages, reply], "pending": None, "chat_limit": None}
+        return {
+            "messages": [*messages, reply],
+            "pending": None,
+            "chat_limit": None,
+            "old_limit": None,
+        }
     if outcome.code == ErrorCode.HIGH_VALUE_CONFIRMATION_REQUIRED:
         reply = say(high_value_text(pending["total"]), kind="high_value", total=pending["total"])
         return {"messages": [*messages, reply], "pending": pending | {"stage": "high_value"}}
@@ -337,7 +407,7 @@ async def place(state: GenieState, runtime: Run) -> dict[str, Any]:
         if again.ok:
             why = "took too long" if outcome.code == ErrorCode.CONFIRMATION_EXPIRED else "changed"
             messages.append(say(f"That preview {why}, so I haven't ordered. Here it is again."))
-            shown = show_preview(again.data, state.get("chat_limit"))
+            shown = show_preview(again.data, state)
             return shown | {"messages": messages + shown["messages"]}
         outcome = again
     reply = say(f"I couldn't place that. {outcome.data['error']['message']}")
@@ -372,8 +442,8 @@ async def cancel(state: GenieState, runtime: Run) -> dict[str, Any]:
 async def raise_limit(state: GenieState) -> dict[str, Any]:
     """The yes was for the higher limit only. Placing the order needs its own yes."""
     preview = state["pending"]["preview"]
-    total = preview["cart"]["total"]
-    return show_preview(preview, total) | {"chat_limit": total}
+    raised = {"chat_limit": sum(i["line_total"] for i in limited_items(preview["cart"], state))}
+    return show_preview(preview, state | raised) | raised
 
 
 async def decline(state: GenieState) -> dict[str, Any]:
