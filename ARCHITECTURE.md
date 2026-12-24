@@ -158,7 +158,7 @@ judges that and calls `start_new_request`, a tool only Genie has. Code does the 
   earlier". So a wrong call by the model is visible before the yes. If the model misses a new request,
   the old limit stays and Genie asks.
 
-**Genie runs at most 3 searches per message.** One real chat ran seven searches for a dessert that a
+**Genie runs at most 3 searches per message.** One real chat ran eight searches for a dessert that a
 dairy allergy ruled out. After the third, code refuses more and tells the model to say what is blocking
 the request.
 
