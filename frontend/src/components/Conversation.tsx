@@ -5,6 +5,7 @@ import { rupees } from "../api";
 import type { Card, Item, Preview } from "../types";
 import { Trace } from "./Trace";
 import { useVoice } from "./useVoice";
+import { Microphone, VoiceOverlay } from "./VoiceOverlay";
 
 const IDEAS = [
   "Something spicy under ₹300 in 30 minutes",
@@ -24,12 +25,12 @@ export function Conversation({ items, busy, send }: Props) {
   const end = useRef<HTMLDivElement>(null);
 
   const readAloud = useRef(false); // the last message was spoken, so speak the answer too
-  const voice = useVoice((text, done) => {
-    setDraft(done ? "" : text);
-    if (!done) return;
+  const voice = useVoice();
+
+  function sendSpoken(text: string) {
     readAloud.current = true;
     send(text);
-  });
+  }
 
   useEffect(() => {
     if (busy || !readAloud.current) return;
@@ -94,8 +95,7 @@ export function Conversation({ items, busy, send }: Props) {
             ref={input}
             className="field"
             aria-label="Message Genie"
-            placeholder={voice.listening ? "Listening" : "Ask for a dish, a cuisine or a change"}
-            readOnly={voice.listening}
+            placeholder="Ask for a dish, a cuisine or a change"
             maxLength={1000}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
@@ -104,42 +104,28 @@ export function Conversation({ items, busy, send }: Props) {
           {voice.supported && (
             <button
               type="button"
-              className={`grid w-11 shrink-0 place-items-center rounded-md border-[1.5px] ${voice.listening ? "working border-chilli bg-chilli text-white" : "border-leaf text-leaf"} disabled:opacity-50`}
-              aria-label={voice.listening ? "Stop listening" : "Speak to Genie"}
+              className="grid w-11 shrink-0 place-items-center rounded-md border-[1.5px] border-leaf text-leaf disabled:opacity-50"
+              aria-label="Speak to Genie"
               disabled={busy}
-              onClick={voice.listening ? voice.finish : voice.listen}
+              onClick={voice.start}
             >
               <Microphone />
             </button>
           )}
-          <button className="primary" disabled={busy || voice.listening || !draft.trim()}>
+          <button className="primary" disabled={busy || !draft.trim()}>
             Send
           </button>
         </div>
-        {(voice.speaking || voice.problem) && (
+        {voice.speaking && (
           <div className="mx-auto mt-2 max-w-2xl">
-            {voice.speaking ? (
-              <button type="button" className="quiet -ml-3" onClick={voice.quiet}>
-                Stop reading aloud
-              </button>
-            ) : (
-              <p role="alert" className="text-chilli">
-                {voice.problem}
-              </p>
-            )}
+            <button type="button" className="quiet -ml-3" onClick={voice.quiet}>
+              Stop reading aloud
+            </button>
           </div>
         )}
       </form>
+      {voice.open && <VoiceOverlay voice={voice} send={sendSpoken} />}
     </section>
-  );
-}
-
-function Microphone() {
-  return (
-    <svg viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-      <rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor" />
-      <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" />
-    </svg>
   );
 }
 

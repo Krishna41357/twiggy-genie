@@ -131,10 +131,13 @@ question without calling the model, because the user has only seconds left. The 
 seconds left, not a time, so a wrong clock on the user's device doesn't matter.
 
 **Voice uses the browser's own speech tools** (`useVoice.ts`), so it needs no key and no extra server
-code. Speech becomes an ordinary chat message, so every check applies to it. The words are shown as
-they are heard, and a spoken message gets a spoken reply. The microphone never opens by itself: Genie
-could otherwise hear its own question, or a voice in the room, as a yes. Browsers without speech
-recognition show no microphone button. In Chrome, the audio goes to Google to be recognised.
+code. The microphone opens a full-screen overlay (`VoiceOverlay.tsx`) that shows the words as they are
+heard, with ripples that follow the loudness of the voice. Nothing is sent until the user presses Send,
+because a misheard word could otherwise become a wrong order or a "yes". They can edit the words or add
+more first. The message then goes through the same checks as a typed one, and gets a spoken reply. The
+microphone never opens by itself. Loudness is measured in the browser and not sent. On phones the
+ripples follow the words instead, because recognition needs the microphone to itself. Browsers without
+speech recognition show no microphone button. In Chrome, the audio goes to Google to be recognised.
 
 **Spending limits come from the profile and the chat.** `GenieState` holds both. `profile_budget` is
 refreshed from the profile on every message, so a change made mid-chat counts at once. `chat_limit` is

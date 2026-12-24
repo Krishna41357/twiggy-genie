@@ -36,7 +36,12 @@ function speakable(text: string) {
     .replace(/[*_#`]/g, "");
 }
 
-export function useVoice(onHeard: (text: string, done: boolean) => void) {
+export type Voice = ReturnType<typeof useVoice>;
+
+/** Speech to text, and text to speech. It never sends anything: the caller decides what to do with `text`. */
+export function useVoice() {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
   const [listening, setListening] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [problem, setProblem] = useState<string>();
@@ -51,30 +56,38 @@ export function useVoice(onHeard: (text: string, done: boolean) => void) {
   function listen() {
     if (!Recognizer) return;
     quiet(); // or it would hear Genie's own "Shall I place it?"
-    let heard = "";
+    const before = text.trim(); // speaking again adds to what is there
     const session = new Recognizer();
     session.lang = LANGUAGE;
     session.interimResults = true;
     session.onresult = ({ results }) => {
-      heard = Array.from(results, (result) => result[0].transcript).join("").trim();
-      onHeard(heard, false);
+      const heard = Array.from(results, (result) => result[0].transcript).join("").trim();
+      setText(before ? `${before} ${heard}` : heard);
     };
     session.onerror = ({ error }) => {
-      heard = "";
       if (error !== "aborted") setProblem(PROBLEMS[error] ?? "I couldn't hear that. Try again, or type instead.");
     };
     session.onend = () => {
-      setListening(false);
-      if (heard) onHeard(heard, true);
+      if (recognition.current === session) setListening(false);
     };
     recognition.current = session;
     session.start();
     setListening(true);
   }
 
-  function speak(text: string) {
-    if (!window.speechSynthesis || !text) return;
-    const utterance = new SpeechSynthesisUtterance(speakable(text));
+  function close() {
+    const session = recognition.current;
+    recognition.current = undefined;
+    if (session) session.onresult = () => {}; // words still on their way are no longer wanted
+    session?.abort();
+    setListening(false);
+    setOpen(false);
+    setText("");
+  }
+
+  function speak(reply: string) {
+    if (!window.speechSynthesis || !reply) return;
+    const utterance = new SpeechSynthesisUtterance(speakable(reply));
     utterance.lang = LANGUAGE;
     utterance.onend = utterance.onerror = () => setSpeaking(false);
     window.speechSynthesis.cancel();
@@ -92,10 +105,18 @@ export function useVoice(onHeard: (text: string, done: boolean) => void) {
 
   return {
     supported: Boolean(Recognizer),
+    open,
+    text,
+    setText,
     listening,
     speaking,
     problem,
+    start: () => {
+      setOpen(true);
+      listen();
+    },
     listen,
+    close,
     finish: () => recognition.current?.stop(),
     speak,
     quiet,
