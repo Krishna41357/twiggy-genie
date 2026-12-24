@@ -101,6 +101,7 @@ phrasings, so it is the outer layer, not the only one.
 flowchart LR
   Start([message]) --> route
   route -->|preview waiting, plain yes| place --> End([wait for user])
+  route -->|Cancel order button| ask_cancel --> End
   route -->|cancel question waiting, plain yes| cancel --> End
   route -->|over-limit question waiting, plain yes| raise_limit --> End
   route -->|plain no| decline --> End
@@ -123,6 +124,17 @@ preview, so a later "yes" can't approve an old cart.
 **Cancelling waits for a yes too.** It can't be undone, so when the model requests `cancel_order`,
 code looks the order up and asks "Cancel this order?" instead. Only the `cancel` node carries it out.
 This checkpoint is Genie's: on `/mcp`, `cancel_order` is a single call, as the brief defines it.
+
+The app's **Cancel order button** sits under the live tracking with a countdown to when the kitchen
+starts. It sends Genie "Cancel my order ord_…". Code recognises that exact message and asks the same
+question without calling the model, because the user has only seconds left. The countdown is sent as
+seconds left, not a time, so a wrong clock on the user's device doesn't matter.
+
+**Voice uses the browser's own speech tools** (`useVoice.ts`), so it needs no key and no extra server
+code. Speech becomes an ordinary chat message, so every check applies to it. The words are shown as
+they are heard, and a spoken message gets a spoken reply. The microphone never opens by itself: Genie
+could otherwise hear its own question, or a voice in the room, as a yes. Browsers without speech
+recognition show no microphone button. In Chrome, the audio goes to Google to be recognised.
 
 **Spending limits come from the profile and the chat.** `GenieState` holds both. `profile_budget` is
 refreshed from the profile on every message, so a change made mid-chat counts at once. `chat_limit` is

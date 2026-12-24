@@ -5,6 +5,7 @@
                     |     +-----------> END                  (answered)
                     +-> place ----------> END                (the user said yes)
                     +-> cancel ---------> END                (the user said yes to cancelling)
+                    +-> ask_cancel -----> END                (the Cancel order button was pressed)
                     +-> raise_limit ----> END                (the user agreed to spend more)
                     +-> decline --------> END                (the user said no)
 
@@ -15,6 +16,7 @@ and only the `cancel` node carries it out.
 """
 
 import json
+import re
 import uuid
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -64,6 +66,11 @@ ASK_USER = {
         },
     },
 }
+
+
+# What the app sends for its Cancel order button. Code handles it, because the user has only seconds
+# left to cancel and the order is already known.
+CANCEL_BUTTON = re.compile(r"Cancel my order (ord_[\w-]+)")
 
 
 class GenieState(MessagesState):
@@ -151,6 +158,13 @@ def show_preview(preview: dict[str, Any], chat_limit: int | None) -> dict[str, A
     }
 
 
+def show_cancel(order: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "messages": [say(cancel_text(order), kind="cancel", order=order)],
+        "pending": {"stage": "cancel", "order_id": order["order_id"]},
+    }
+
+
 def for_model(messages: list[AnyMessage]) -> list[AnyMessage]:
     """The conversation without stale tool results, which are most of its tokens."""
     turns = [i for i, m in enumerate(messages) if isinstance(m, HumanMessage)]
@@ -168,8 +182,10 @@ def for_model(messages: list[AnyMessage]) -> list[AnyMessage]:
 
 async def route(
     state: GenieState,
-) -> Command[Literal["think", "place", "cancel", "raise_limit", "decline"]]:
+) -> Command[Literal["think", "place", "cancel", "ask_cancel", "raise_limit", "decline"]]:
     text = state["messages"][-1].text
+    if CANCEL_BUTTON.fullmatch(text):
+        return Command(goto="ask_cancel")
     if pending := state.get("pending"):
         stage = pending["stage"]
         reply = read_reply(text, cancelling=stage == "cancel")
@@ -289,10 +305,9 @@ async def act(state: GenieState, runtime: Run) -> Command[Literal["think", "__en
             preview = None  # the cart moved on after that preview
             cart = outcome.data if outcome.ok else cart
     if to_cancel:
-        results.append(say(cancel_text(to_cancel), kind="cancel", order=to_cancel))
-        waiting = {"stage": "cancel", "order_id": to_cancel["order_id"]}
-        update = {"messages": results, "cart": cart, "pending": waiting, "asked": False}
-        return Command(goto=END, update=update)
+        shown = show_cancel(to_cancel)
+        shown["messages"] = results + shown["messages"]
+        return Command(goto=END, update=shown | {"cart": cart, "asked": False})
     if preview is None:
         return Command(goto="think", update={"messages": results, "cart": cart})
     shown = show_preview(preview, state.get("chat_limit"))
@@ -329,6 +344,21 @@ async def place(state: GenieState, runtime: Run) -> dict[str, Any]:
     return {"messages": [*messages, reply], "pending": None}
 
 
+async def ask_cancel(state: GenieState, runtime: Run) -> dict[str, Any]:
+    [order_id] = CANCEL_BUTTON.fullmatch(state["messages"][-1].text).groups()
+    outcome, messages = await use_tool_from_code(runtime, "track_order", {"order_id": order_id})
+    if outcome.ok and outcome.data["can_cancel"]:
+        shown = show_cancel(outcome.data)
+        return shown | {"messages": messages + shown["messages"], "asked": False}
+    if outcome.ok:
+        text = "It's too late to cancel. The kitchen has already started on this order."
+        if outcome.data["status"] == "CANCELLED":
+            text = "This order is already cancelled."
+    else:
+        text = f"I couldn't check that order. {outcome.data['error']['message']}"
+    return {"messages": [*messages, say(text)], "pending": None, "asked": False}
+
+
 async def cancel(state: GenieState, runtime: Run) -> dict[str, Any]:
     order_id = {"order_id": state["pending"]["order_id"]}
     outcome, messages = await use_tool_from_code(runtime, "cancel_order", order_id)
@@ -360,11 +390,13 @@ def build_graph(checkpointer: Any) -> Any:
     graph.add_node("act", act)
     graph.add_node("place", place)
     graph.add_node("cancel", cancel)
+    graph.add_node("ask_cancel", ask_cancel)
     graph.add_node("raise_limit", raise_limit)
     graph.add_node("decline", decline)
     graph.add_edge(START, "route")
     graph.add_edge("place", END)
     graph.add_edge("cancel", END)
+    graph.add_edge("ask_cancel", END)
     graph.add_edge("raise_limit", END)
     graph.add_edge("decline", END)
     return graph.compile(checkpointer=checkpointer)

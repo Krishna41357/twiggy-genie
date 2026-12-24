@@ -7,6 +7,7 @@ so a server that slept or restarted catches up with correct timestamps and loses
 
 import asyncio
 import logging
+import math
 from datetime import datetime, timedelta
 
 from sqlalchemy import select
@@ -62,6 +63,14 @@ def advance(order: Order, now: datetime) -> bool:
             move_to(order, status, due)
             changed = True
     return changed
+
+
+def cancel_seconds_left(order: Order, now: datetime) -> int | None:
+    """Sent as a duration, not a time, so a countdown is right even if the user's clock isn't."""
+    if order.status not in CANCELLABLE:
+        return None
+    ends = order.placed_at + timedelta(seconds=get_settings().sim_preparing_after)
+    return max(0, math.ceil((ends - now).total_seconds()))
 
 
 async def tick() -> int:

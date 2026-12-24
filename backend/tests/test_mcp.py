@@ -420,8 +420,11 @@ async def test_cancel_window(shopper):
     user = await shopper()
     order_id = await place(user)
     await age_order(order_id, 30)
-    assert (await user.call("track_order", order_id=order_id))["can_cancel"]
+    order = await user.call("track_order", order_id=order_id)
+    assert order["can_cancel"]
+    assert 55 <= order["cancel_seconds_left"] <= 60
     await age_order(order_id, 70)
+    assert (await user.call("track_order", order_id=order_id))["cancel_seconds_left"] is None
     error = await user.refused(ErrorCode.CANNOT_CANCEL, "cancel_order", order_id=order_id)
     assert error["details"]["status"] == "PREPARING"
 

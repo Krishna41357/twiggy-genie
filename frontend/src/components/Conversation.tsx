@@ -4,6 +4,7 @@ import Markdown from "react-markdown";
 import { rupees } from "../api";
 import type { Card, Item, Preview } from "../types";
 import { Trace } from "./Trace";
+import { useVoice } from "./useVoice";
 
 const IDEAS = [
   "Something spicy under ₹300 in 30 minutes",
@@ -22,6 +23,21 @@ export function Conversation({ items, busy, send }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const end = useRef<HTMLDivElement>(null);
 
+  const readAloud = useRef(false); // the last message was spoken, so speak the answer too
+  const voice = useVoice((text, done) => {
+    setDraft(done ? "" : text);
+    if (!done) return;
+    readAloud.current = true;
+    send(text);
+  });
+
+  useEffect(() => {
+    if (busy || !readAloud.current) return;
+    readAloud.current = false;
+    const reply = items.slice(items.findLastIndex((item) => item.type === "user") + 1);
+    voice.speak(reply.map((item) => (item.type === "tool" ? "" : item.text)).filter(Boolean).join("\n"));
+  }, [busy]);
+
   // Braces matter: scrollIntoView can return a promise, which React would take for a cleanup.
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
@@ -32,6 +48,7 @@ export function Conversation({ items, busy, send }: Props) {
     const text = draft.trim();
     if (!text || busy) return;
     setDraft("");
+    voice.quiet();
     send(text);
   }
 
@@ -77,18 +94,52 @@ export function Conversation({ items, busy, send }: Props) {
             ref={input}
             className="field"
             aria-label="Message Genie"
-            placeholder="Ask for a dish, a cuisine or a change"
+            placeholder={voice.listening ? "Listening" : "Ask for a dish, a cuisine or a change"}
+            readOnly={voice.listening}
             maxLength={1000}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             autoFocus
           />
-          <button className="primary" disabled={busy || !draft.trim()}>
+          {voice.supported && (
+            <button
+              type="button"
+              className={`grid w-11 shrink-0 place-items-center rounded-md border-[1.5px] ${voice.listening ? "working border-chilli bg-chilli text-white" : "border-leaf text-leaf"} disabled:opacity-50`}
+              aria-label={voice.listening ? "Stop listening" : "Speak to Genie"}
+              disabled={busy}
+              onClick={voice.listening ? voice.finish : voice.listen}
+            >
+              <Microphone />
+            </button>
+          )}
+          <button className="primary" disabled={busy || voice.listening || !draft.trim()}>
             Send
           </button>
         </div>
+        {(voice.speaking || voice.problem) && (
+          <div className="mx-auto mt-2 max-w-2xl">
+            {voice.speaking ? (
+              <button type="button" className="quiet -ml-3" onClick={voice.quiet}>
+                Stop reading aloud
+              </button>
+            ) : (
+              <p role="alert" className="text-chilli">
+                {voice.problem}
+              </p>
+            )}
+          </div>
+        )}
       </form>
     </section>
+  );
+}
+
+function Microphone() {
+  return (
+    <svg viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+      <rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor" />
+      <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" />
+    </svg>
   );
 }
 

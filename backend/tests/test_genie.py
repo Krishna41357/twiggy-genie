@@ -247,6 +247,29 @@ async def test_cancel_can_be_declined_or_dropped(chat):
     assert (await c.orders())[0]["status"] == "PLACED"
 
 
+async def test_cancel_button_asks_without_the_model(chat):
+    c, cancel = await ordered(chat)
+    order_id = cancel[1]["order_id"]
+    await c.say(f"Cancel my order {order_id}")  # no script: the model isn't called
+    assert (c.tools, c.cards) == (["track_order"], ["cancel"])
+    assert (await c.orders())[0]["status"] == "PLACED"
+    await c.say("yes")
+    assert (await c.orders())[0]["status"] == "CANCELLED"
+    await c.say(f"Cancel my order {order_id}")
+    assert "already cancelled" in c.text
+
+
+async def test_cancel_button_too_late_or_not_yours(chat):
+    c, cancel = await ordered(chat)
+    order_id = cancel[1]["order_id"]
+    stranger = await chat()
+    await stranger.say(f"Cancel my order {order_id}")
+    assert (stranger.cards, "You have no order" in stranger.text) == ([], True)
+    await age_order(order_id, 100)
+    await c.say(f"Cancel my order {order_id}")
+    assert (c.cards, "too late" in c.text) == ([], True)
+
+
 async def test_cancel_too_late(chat):
     c, cancel = await ordered(chat)
     await c.say("cancel my order", [cancel])

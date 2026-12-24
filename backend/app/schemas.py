@@ -222,3 +222,6 @@ class OrderOut(BaseModel):
     placed_at: datetime
     timeline: list[OrderEventOut]
     can_cancel: bool
+    cancel_seconds_left: int | None = Field(
+        None, description="Seconds until the kitchen starts and the order can't be cancelled"
+    )

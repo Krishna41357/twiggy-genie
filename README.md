@@ -8,6 +8,7 @@ Order food from any AI assistant, safely. Built for India AI Open, Round 2 (AI E
 | MCP server (`/mcp`), 8 required tools plus `update_cart_item` | Done |
 | Guardrails enforced on the server | Done |
 | Genie agent and web app (`/`), with live order tracking | Done |
+| Bonus: voice ordering, Hinglish | Done |
 | Evals | Script ready; not run yet |
 
 How it works, module by module: [ARCHITECTURE.md](ARCHITECTURE.md).
@@ -108,7 +109,7 @@ the `Authorization` header.
 | `view_cart` | | |
 | `preview_order` | | Returns `confirmation_id` |
 | `place_order` | `confirmation_id`, `confirm_high_value` | Refuses without a valid id |
-| `track_order` | `order_id` | |
+| `track_order` | `order_id` | Includes `cancel_seconds_left` |
 | `cancel_order` | `order_id`, `reason` | Until the kitchen starts |
 
 Refusals have `isError: true` and a JSON body: `{"error": {"code", "message", "details"}}`. The

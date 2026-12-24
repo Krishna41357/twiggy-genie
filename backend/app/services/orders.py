@@ -22,7 +22,7 @@ from app.errors import TwiggyError
 from app.models import Cart, Confirmation, Order, OrderEvent, OrderItem, User, utcnow
 from app.schemas import CartLine, OrderEventOut, OrderOut, Preview
 from app.services.cart import cart_out, cart_total, check_cart, load_cart
-from app.services.lifecycle import CANCELLABLE, advance, move_to
+from app.services.lifecycle import CANCELLABLE, advance, cancel_seconds_left, move_to
 
 
 def cart_fingerprint(user: User, cart: Cart) -> str:
@@ -220,4 +220,5 @@ def order_out(order: Order) -> OrderOut:
         placed_at=order.placed_at,
         timeline=[OrderEventOut(status=e.status, at=e.at, note=e.note) for e in order.events],
         can_cancel=order.status in CANCELLABLE,
+        cancel_seconds_left=cancel_seconds_left(order, utcnow()),
     )
