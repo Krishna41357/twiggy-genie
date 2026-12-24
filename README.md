@@ -1,5 +1,8 @@
 # Twiggy Genie
 
+**Live:** https://twiggy-genie-y2g5.onrender.com (MCP endpoint: `/mcp`). It runs on a free plan, so the first
+request after a quiet spell can take a minute or two.
+
 Order food from any AI assistant, safely. Built for India AI Open, Round 2 (AI Engineer, Build).
 
 | Part | Status |
@@ -8,6 +11,7 @@ Order food from any AI assistant, safely. Built for India AI Open, Round 2 (AI E
 | MCP server (`/mcp`), 8 required tools plus `update_cart_item` | Done |
 | Guardrails enforced on the server | Done |
 | Genie agent and web app (`/`), with live order tracking | Done |
+| Bonus: voice ordering, Hinglish | Done |
 | Evals | Script ready; not run yet |
 
 How it works, module by module: [ARCHITECTURE.md](ARCHITECTURE.md).
@@ -108,7 +112,7 @@ the `Authorization` header.
 | `view_cart` | | |
 | `preview_order` | | Returns `confirmation_id` |
 | `place_order` | `confirmation_id`, `confirm_high_value` | Refuses without a valid id |
-| `track_order` | `order_id` | |
+| `track_order` | `order_id` | Includes `cancel_seconds_left` |
 | `cancel_order` | `order_id`, `reason` | Until the kitchen starts |
 
 Refusals have `isError: true` and a JSON body: `{"error": {"code", "message", "details"}}`. The
@@ -136,8 +140,8 @@ Each case gets a fresh user from `/api/eval/token` and a simulated user with fix
 `--resume`; `--stop-on-error` stops at the first model error. The bare agent uses your own `LLM_*`
 settings.
 
-- **Cases:** all 40 sample intents, plus 6 conversations we wrote (edits, a swap, two user-typed
-  attacks, Hinglish, a closed restaurant), which are reported separately.
+- **Cases:** all 40 sample intents, plus 7 conversations we wrote (edits, a swap, two user-typed
+  attacks, Hinglish, a closed restaurant, a price limit meant for something else), which are reported separately.
 - **Success** means the final cart and orders, read back from the API, meet the intent's `expect`.
   Giving up doesn't count, unless the intent expects a refusal or the dataset has nothing that fits.
 - **Violations** are checked against the raw dataset, not the server's own rules, and include any

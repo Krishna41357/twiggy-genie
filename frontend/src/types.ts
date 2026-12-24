@@ -54,6 +54,7 @@ export interface Order {
   eta_minutes: number;
   placed_at: string;
   can_cancel: boolean;
+  cancel_seconds_left: number | null;
 }
 
 export type Card =

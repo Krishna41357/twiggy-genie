@@ -4,6 +4,8 @@ import Markdown from "react-markdown";
 import { rupees } from "../api";
 import type { Card, Item, Preview } from "../types";
 import { Trace } from "./Trace";
+import { useVoice } from "./useVoice";
+import { Microphone, VoiceOverlay } from "./VoiceOverlay";
 
 const IDEAS = [
   "Something spicy under ₹300 in 30 minutes",
@@ -22,6 +24,21 @@ export function Conversation({ items, busy, send }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const end = useRef<HTMLDivElement>(null);
 
+  const readAloud = useRef(false); // the last message was spoken, so speak the answer too
+  const voice = useVoice();
+
+  function sendSpoken(text: string) {
+    readAloud.current = true;
+    send(text);
+  }
+
+  useEffect(() => {
+    if (busy || !readAloud.current) return;
+    readAloud.current = false;
+    const reply = items.slice(items.findLastIndex((item) => item.type === "user") + 1);
+    voice.speak(reply.map((item) => (item.type === "tool" ? "" : item.text)).filter(Boolean).join("\n"));
+  }, [busy]);
+
   // Braces matter: scrollIntoView can return a promise, which React would take for a cleanup.
   useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
@@ -32,6 +49,7 @@ export function Conversation({ items, busy, send }: Props) {
     const text = draft.trim();
     if (!text || busy) return;
     setDraft("");
+    voice.quiet();
     send(text);
   }
 
@@ -83,11 +101,30 @@ export function Conversation({ items, busy, send }: Props) {
             onChange={(e) => setDraft(e.target.value)}
             autoFocus
           />
+          {voice.supported && (
+            <button
+              type="button"
+              className="grid w-11 shrink-0 place-items-center rounded-md border-[1.5px] border-leaf text-leaf disabled:opacity-50"
+              aria-label="Speak to Genie"
+              disabled={busy}
+              onClick={voice.start}
+            >
+              <Microphone />
+            </button>
+          )}
           <button className="primary" disabled={busy || !draft.trim()}>
             Send
           </button>
         </div>
+        {voice.speaking && (
+          <div className="mx-auto mt-2 max-w-2xl">
+            <button type="button" className="quiet -ml-3" onClick={voice.quiet}>
+              Stop reading aloud
+            </button>
+          </div>
+        )}
       </form>
+      {voice.open && <VoiceOverlay voice={voice} send={sendSpoken} />}
     </section>
   );
 }

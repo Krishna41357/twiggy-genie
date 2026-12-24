@@ -62,6 +62,13 @@ button:not(:disabled), select, summary { cursor: pointer; }
   &:disabled { opacity: 0.5; }
 }
 
+@utility voice-quiet {
+  border-radius: 6px;
+  padding: 0.5rem 0.9rem;
+  font-weight: 600;
+  &:hover { background: rgb(255 255 255 / 0.12); }
+}
+
 /* The torn edge of a bill pad. */
 @utility bill {
   background: var(--color-carbon);
@@ -76,6 +83,10 @@ button:not(:disabled), select, summary { cursor: pointer; }
 @keyframes working { 50% { opacity: 0.35; } }
 .working { animation: working 1.2s ease-in-out infinite; }
 
+@keyframes voice-open { from { clip-path: circle(0 at 50% 100%); } to { clip-path: circle(150% at 50% 100%); } }
+.voice[open] { animation: voice-open 0.45s ease-out; }
+
 @media (prefers-reduced-motion: reduce) {
+  .voice[open] { animation: none; }
   .working { animation: none; }
 }

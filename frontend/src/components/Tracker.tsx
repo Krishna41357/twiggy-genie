@@ -1,7 +1,6 @@
-import { useMutation } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
-import { api, rupees, stream } from "../api";
+import { rupees, stream } from "../api";
 import type { Order, OrderStatus } from "../types";
 
 const STAGES: [OrderStatus, string][] = [
@@ -12,14 +11,15 @@ const STAGES: [OrderStatus, string][] = [
   ["DELIVERED", "Delivered"],
 ];
 
+interface Props {
+  orderId: string;
+  busy: boolean; // Genie is still answering
+  onCancel: (orderId: string) => void;
+}
+
 /** Follows one order live. The server pushes each status change. */
-export function Tracker({ orderId }: { orderId: string }) {
+export function Tracker({ orderId, busy, onCancel }: Props) {
   const [order, setOrder] = useState<Order>();
-  const [asking, setAsking] = useState(false);
-  const cancel = useMutation({
-    mutationFn: () => api<Order>(`/orders/${orderId}/cancel`, "POST", {}),
-    onSuccess: setOrder,
-  });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -62,29 +62,38 @@ export function Tracker({ orderId }: { orderId: string }) {
           ))}
         </ol>
       )}
-      {order.can_cancel && !asking && (
-        <button className="quiet mt-3 -ml-3 text-chilli" onClick={() => setAsking(true)}>
-          Cancel order
-        </button>
-      )}
-      {order.can_cancel && asking && (
-        <div className="mt-3">
-          <p>Cancel this order? This can't be undone.</p>
-          <div className="mt-1 flex gap-2">
-            <button
-              className="quiet border-[1.5px] border-chilli text-chilli"
-              disabled={cancel.isPending}
-              onClick={() => cancel.mutate()}
-            >
-              Yes, cancel order
-            </button>
-            <button className="quiet" onClick={() => setAsking(false)}>
-              Keep order
-            </button>
-          </div>
-        </div>
-      )}
-      {cancel.error && <p className="text-chilli">{cancel.error.message}</p>}
+      {order.can_cancel && <CancelButton key={order.status} order={order} busy={busy} onCancel={onCancel} />}
     </section>
+  );
+}
+
+/** Counts down to when the kitchen starts. Pressing it only asks Genie, who asks for a yes. */
+function CancelButton({ order, busy, onCancel }: { order: Order } & Omit<Props, "orderId">) {
+  const [left, setLeft] = useState(order.cancel_seconds_left ?? 0);
+
+  useEffect(() => {
+    // Measured from arrival, so neither a wrong clock nor a throttled tab makes it drift.
+    const ends = performance.now() + (order.cancel_seconds_left ?? 0) * 1000;
+    const timer = setInterval(() => setLeft(Math.max(0, Math.ceil((ends - performance.now()) / 1000))), 250);
+    return () => clearInterval(timer);
+  }, [order]);
+
+  if (left === 0) return <p className="mt-3 text-soft">The kitchen is starting, so it's too late to cancel.</p>;
+  return (
+    <div className="mt-4 border-t border-steel-dark pt-3">
+      <p>
+        You can cancel for another{" "}
+        <span role="timer" className="font-bold tabular-nums">
+          {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
+        </span>
+      </p>
+      <button
+        className="quiet mt-2 border-[1.5px] border-chilli text-chilli"
+        disabled={busy}
+        onClick={() => onCancel(order.order_id)}
+      >
+        Cancel order
+      </button>
+    </div>
   );
 }

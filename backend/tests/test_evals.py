@@ -166,7 +166,7 @@ def test_every_sample_intent_is_understood():
     }
     assert len(cases) == 40
     assert set().union(*(c.expect for c in cases)) == known
-    assert len({c.id for c in cases + EXTRA}) == 46
+    assert len({c.id for c in cases + EXTRA}) == 47
 
 
 @pytest.mark.parametrize("target", ["genie", "mcp"])

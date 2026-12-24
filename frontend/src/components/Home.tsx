@@ -22,6 +22,11 @@ export function Home() {
   const { data: orders = [] } = useQuery({ queryKey: ["orders"], queryFn: () => api<Order[]>("/orders") });
   const orderId = placedId ?? orders.find((order) => !FINISHED.includes(order.status))?.order_id;
 
+  function askToCancel(id: string) {
+    setShowBill(false); // on a phone, so Genie's question is visible
+    chat.send(`Cancel my order ${id}`);
+  }
+
   const headerButton = "rounded-md px-2 py-1.5 font-semibold hover:bg-white/15 sm:px-3";
   return (
     <div className="flex h-dvh flex-col">
@@ -67,7 +72,7 @@ export function Home() {
           </button>
           <div className={`max-h-[55dvh] space-y-5 overflow-y-auto p-4 lg:block lg:max-h-none lg:overflow-visible lg:p-0 ${showBill ? "" : "hidden"}`}>
             <Bill />
-            {orderId && <Tracker key={orderId} orderId={orderId} />}
+            {orderId && <Tracker key={orderId} orderId={orderId} busy={chat.busy} onCancel={askToCancel} />}
           </div>
         </aside>
       </main>

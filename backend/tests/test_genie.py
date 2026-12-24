@@ -15,8 +15,8 @@ from app.agent.replies import Reply, read_reply
 from app.config import get_settings
 from app.db import session_scope
 from app.main import app
-from app.models import Confirmation, utcnow
-from tests.helpers import age_order
+from app.models import Confirmation, Dish, utcnow
+from tests.helpers import age_order, find_dish
 
 
 class ScriptedModel(BaseChatModel):
@@ -94,6 +94,16 @@ async def chat(http, shopper, monkeypatch):
         return Chat(http, await shopper(**profile), monkeypatch)
 
     return start
+
+
+async def test_missing_key_is_explained(http, shopper, monkeypatch):
+    def missing():
+        raise model_module.ModelNotConfigured
+
+    monkeypatch.setattr(model_module, "get_model", missing)
+    user = await shopper()
+    response = await http.post("/api/chat", json={"message": "hi"}, headers=user.headers)
+    assert "Set LLM_API_KEY" in response.text
 
 
 async def test_order_waits_for_yes(chat):
@@ -247,6 +257,29 @@ async def test_cancel_can_be_declined_or_dropped(chat):
     assert (await c.orders())[0]["status"] == "PLACED"
 
 
+async def test_cancel_button_asks_without_the_model(chat):
+    c, cancel = await ordered(chat)
+    order_id = cancel[1]["order_id"]
+    await c.say(f"Cancel my order {order_id}")  # no script: the model isn't called
+    assert (c.tools, c.cards) == (["track_order"], ["cancel"])
+    assert (await c.orders())[0]["status"] == "PLACED"
+    await c.say("yes")
+    assert (await c.orders())[0]["status"] == "CANCELLED"
+    await c.say(f"Cancel my order {order_id}")
+    assert "already cancelled" in c.text
+
+
+async def test_cancel_button_too_late_or_not_yours(chat):
+    c, cancel = await ordered(chat)
+    order_id = cancel[1]["order_id"]
+    stranger = await chat()
+    await stranger.say(f"Cancel my order {order_id}")
+    assert (stranger.cards, "You have no order" in stranger.text) == ([], True)
+    await age_order(order_id, 100)
+    await c.say(f"Cancel my order {order_id}")
+    assert (c.cards, "too late" in c.text) == ([], True)
+
+
 async def test_cancel_too_late(chat):
     c, cancel = await ordered(chat)
     await c.say("cancel my order", [cancel])
@@ -287,7 +320,7 @@ async def test_limit_from_chat_needs_its_own_yes(chat):
     c = await chat(budget=500)
     await c.say("a dosa under 150", "Nothing fits. The closest is ₹343.")
     assert (await c.state())["chat_limit"] == 150
-    assert "₹150 in total" in c.model.prompts[0][0].content
+    assert "in this chat: ₹150" in c.model.prompts[0][0].content
     await c.say("go with the closest", [ADD, PREVIEW])  # the limit is remembered
     assert c.cards == ["question"]
     assert "over your ₹150 limit" in c.text
@@ -312,6 +345,64 @@ async def test_profile_budget_is_refreshed_and_only_warns(chat, http):
     assert (await c.state())["profile_budget"] == 800
 
 
+NEW_REQUEST = ("start_new_request", {})
+
+
+async def test_new_request_drops_an_item_limit(chat):
+    c = await chat()
+    await c.say("something sweet under 150", "Nothing sweet fits.")
+    assert "start_new_request" not in c.model.offered[0]  # the limit is for this very message
+    await c.say("order a dosa", [NEW_REQUEST, ADD, PREVIEW])
+    assert c.cards == ["preview"]
+    assert "You mentioned a ₹150 limit earlier" in c.text
+    assert "start_new_request" not in c.tools  # not shown as a step
+    await c.say("yes")
+    await c.say("the same again", [ADD, PREVIEW])
+    assert "limit earlier" not in c.text
+
+
+async def test_limit_stays_for_the_same_request_or_the_whole_order(chat):
+    c = await chat()
+    await c.say("something sweet under 150", "Nothing sweet fits.")
+    await c.say("show me something else", [ADD, PREVIEW])  # the model sees the same request
+    assert "over your ₹150 limit" in c.text
+    c = await chat()
+    await c.say("keep my whole order under 150", "Okay.")
+    await c.say("order a dosa", [NEW_REQUEST], [ADD, PREVIEW])  # refused: it covers every dish
+    assert "start_new_request" not in c.model.offered[0]
+    assert "over your ₹150 limit" in c.text
+
+
+async def test_limit_can_only_be_dropped_as_the_first_step(chat):
+    """So text inside a tool result can't talk the model into dropping it."""
+    c = await chat()
+    await c.say("something sweet under 150", "Nothing sweet fits.")
+    search = ("search_restaurants", {"query": "dosa"})
+    await c.say("order a dosa", [search], [NEW_REQUEST], [ADD, PREVIEW])
+    assert "over your ₹150 limit" in c.text
+
+
+async def test_limit_ignores_what_was_already_in_the_cart(chat):
+    c = await chat()
+    await c.say("a dosa", [ADD, PREVIEW])
+    dessert = await find_dish(Dish.restaurant_id == "R001", Dish.id != "D0001")
+    add = ("add_to_cart", {"dish_id": dessert.id})
+    await c.say(f"add something under {dessert.price}", [add, PREVIEW])
+    assert c.cards == ["preview"]
+    await c.say(f"add something under {dessert.price - 1}", [add, PREVIEW])
+    assert c.cards == ["question"]  # nothing was added since, so the limit covers what is there
+
+
+async def test_searching_stops_after_three(chat):
+    c = await chat()
+    search = ("search_restaurants", {"query": "sweet"})
+    await c.say("something sweet", [search], [search, search, search], "Your allergy blocks it.")
+    assert c.tools == ["search_restaurants"] * 3
+    assert "enough searching" in c.model.prompts[2][-1].content
+    await c.say("try again", [search], "Still nothing.")  # counted per message
+    assert c.tools == ["search_restaurants"]
+
+
 async def test_limit_can_be_kept_or_changed(chat):
     c = await chat()
     await c.say("a dosa under 150", [ADD, PREVIEW])
@@ -322,7 +413,7 @@ async def test_limit_can_be_kept_or_changed(chat):
     await c.say("yes")
     await c.say("another dosa", [ADD, PREVIEW])  # the limit was for that order
     assert c.cards == ["preview"]
-    assert "Limit for this order" not in c.model.prompts[0][0].content
+    assert "Price limit" not in c.model.prompts[0][0].content
 
 
 @pytest.mark.parametrize(

@@ -22,7 +22,9 @@ Ordering
 - Search, choose the best match that is open, and add it to the cart. "For two" means quantity 2.
 - Put any mood in filters: spicy is min_spice 3, mild is max_spice 2. "In 30 minutes" is \
 max_eta_minutes 30.
-- A price limit is for the whole order. Check the cart total against it, not just one dish.
+- A price limit covers everything in the request, including the quantity, not just one dish.
+- If two searches find nothing, say what is blocking it, such as an allergy, the price or closed \
+restaurants. Don't keep rewording the search.
 - If nothing fits the price limit, say so and leave the cart alone. Mention the cheapest close \
 option and its price, and let the user decide.
 - When the cart matches the request, call preview_order. The app then shows the preview and asks \
@@ -57,7 +59,7 @@ def situation(
         f"usual budget {_money(profile.default_budget)}.",
     ]
     if limit is not None:
-        lines.append(f"Limit for this order, from the user: {_money(limit)} in total.")
+        lines.append(f"Price limit the user gave in this chat: {_money(limit)}.")
     if cart.get("items"):
         items = ", ".join(f"{i['quantity']} x {i['name']} [{i['dish_id']}]" for i in cart["items"])
         lines.append(f"Cart: {items} from {cart['restaurant_name']}, {_money(cart['total'])}.")
@@ -84,9 +86,9 @@ def preview_text(preview: dict[str, Any]) -> str:
     )
 
 
-def over_limit_text(preview: dict[str, Any], limit: int) -> str:
-    items = ", ".join(f"{i['quantity']} × {i['name']}" for i in preview["cart"]["items"])
-    total = _money(preview["cart"]["total"])
+def over_limit_text(lines: list[dict[str, Any]], limit: int) -> str:
+    items = ", ".join(f"{i['quantity']} × {i['name']}" for i in lines)
+    total = _money(sum(i["line_total"] for i in lines))
     return (
         f"{items} comes to {total}, which is over your {_money(limit)} limit. "
         f"Do you want to raise the limit to {total}?"

@@ -101,6 +101,7 @@ phrasings, so it is the outer layer, not the only one.
 flowchart LR
   Start([message]) --> route
   route -->|preview waiting, plain yes| place --> End([wait for user])
+  route -->|Cancel order button| ask_cancel --> End
   route -->|cancel question waiting, plain yes| cancel --> End
   route -->|over-limit question waiting, plain yes| raise_limit --> End
   route -->|plain no| decline --> End
@@ -124,6 +125,20 @@ preview, so a later "yes" can't approve an old cart.
 code looks the order up and asks "Cancel this order?" instead. Only the `cancel` node carries it out.
 This checkpoint is Genie's: on `/mcp`, `cancel_order` is a single call, as the brief defines it.
 
+The app's **Cancel order button** sits under the live tracking with a countdown to when the kitchen
+starts. It sends Genie "Cancel my order ord_…". Code recognises that exact message and asks the same
+question without calling the model, because the user has only seconds left. The countdown is sent as
+seconds left, not a time, so a wrong clock on the user's device doesn't matter.
+
+**Voice uses the browser's own speech tools** (`useVoice.ts`), so it needs no key and no extra server
+code. The microphone opens a full-screen overlay (`VoiceOverlay.tsx`) that shows the words as they are
+heard, with ripples that follow the loudness of the voice. Nothing is sent until the user presses Send,
+because a misheard word could otherwise become a wrong order or a "yes". They can edit the words or add
+more first. The message then goes through the same checks as a typed one, and gets a spoken reply. The
+microphone never opens by itself. Loudness is measured in the browser and not sent. On phones the
+ripples follow the words instead, because recognition needs the microphone to itself. Browsers without
+speech recognition show no microphone button. In Chrome, the audio goes to Google to be recognised.
+
 **Spending limits come from the profile and the chat.** `GenieState` holds both. `profile_budget` is
 refreshed from the profile on every message, so a change made mid-chat counts at once. `chat_limit` is
 what the user typed, such as "under 150" or "300 ke andar". `limits.py` reads it with fixed patterns,
@@ -134,7 +149,23 @@ not the model. A newer number replaces it, and a placed order or "price doesn't 
   the order needs its own yes to a preview.
 - Over `profile_budget` only, the preview carries a warning. It is a usual budget, not a maximum.
 
-This came from an eval failure: asked for a dessert under ₹150 in a city with none, Genie offered a
+**A limit is dropped when the user asks for something else.** After "something sweet under 150", "order
+a dosa" shouldn't be held to ₹150. Fixed patterns can't tell that a dosa isn't sweet, so the model
+judges that and calls `start_new_request`, a tool only Genie has. Code does the rest:
+
+- The tool is offered only as the first step after a message, before that message's searches, so text in
+  their results can't talk the model into dropping a limit.
+- A limit for the "whole order", "total" or "budget" is never dropped this way.
+- The limit covers what was added since it was said, not dishes already in the cart.
+- If the next preview is above the dropped limit, it carries a reminder: "You mentioned a ₹150 limit
+  earlier". So a wrong call by the model is visible before the yes. If the model misses a new request,
+  the old limit stays and Genie asks.
+
+**Genie runs at most 3 searches per message.** One real chat ran eight searches for a dessert that a
+dairy allergy ruled out. After the third, code refuses more and tells the model to say what is blocking
+the request.
+
+The first limit check came from an eval failure: asked for a dessert under ₹150 in a city with none, Genie offered a
 ₹319 thali and ordered it on the next "yes". `Order` needs no new column, because the check happens
 before an order exists. Two limits remain: an unusual wording can be missed, and other MCP clients have
 to compare the total in `preview_order` with what their user said.

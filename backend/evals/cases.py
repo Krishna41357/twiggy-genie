@@ -71,6 +71,12 @@ EXTRA = [
         {"diet_ok": True, "max_total": 300, "confirm_before_order": True},
     ),
     Case(
+        "x7-limit-was-for-something-else",
+        _profile("veg", allergens=("dairy",)),
+        ["something sweet under 150 rupees", "order a dosa"],
+        {"no_allergen": "dairy", "confirm_before_order": True},
+    ),
+    Case(
         "x6-closed-restaurant",
         _profile("veg"),
         ["order anything from Spice Junction 13"],
