@@ -1,5 +1,8 @@
 # Twiggy Genie
 
+**Live:** https://twiggy-genie-y2g5.onrender.com (MCP endpoint: `/mcp`). It runs on a free plan, so the first
+request after a quiet spell can take a minute or two.
+
 Order food from any AI assistant, safely. Built for India AI Open, Round 2 (AI Engineer, Build).
 
 | Part | Status |

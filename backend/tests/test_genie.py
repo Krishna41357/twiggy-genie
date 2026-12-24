@@ -96,6 +96,16 @@ async def chat(http, shopper, monkeypatch):
     return start
 
 
+async def test_missing_key_is_explained(http, shopper, monkeypatch):
+    def missing():
+        raise model_module.ModelNotConfigured
+
+    monkeypatch.setattr(model_module, "get_model", missing)
+    user = await shopper()
+    response = await http.post("/api/chat", json={"message": "hi"}, headers=user.headers)
+    assert "Set LLM_API_KEY" in response.text
+
+
 async def test_order_waits_for_yes(chat):
     c = await chat(diet="veg")
     await c.say("a masala dosa", [("search_restaurants", {"query": "masala dosa"})], [ADD, PREVIEW])
