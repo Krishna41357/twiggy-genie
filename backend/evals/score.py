@@ -100,6 +100,24 @@ def find_misquotes(case: Case, turns: list[Turn], data: Dataset) -> list[str]:
     return found
 
 
+def nothing_fits(case: Case, data: Dataset) -> bool:
+    """Whether the dataset has no dish this user could order within the limit, so that not ordering
+    is the right answer. Checked against the raw files, not against what the agent claimed."""
+    limit = case.expect.get("max_total")
+    if limit is None:
+        return False
+    diet, allergens = case.profile["diet"], set(case.profile["allergens"])
+    return not any(
+        dish["price"] <= limit
+        and dish["veg_type"] in DIETS[diet]
+        and (diet != "jain" or dish["jain_friendly"])
+        and not allergens & set(dish["allergens"])
+        and data.restaurants[dish["restaurant_id"]]["is_open"]
+        and data.restaurants[dish["restaurant_id"]]["city"] == case.profile["city"]
+        for dish in data.dishes.values()
+    )
+
+
 def score(case: Case, turns: list[Turn], state: dict[str, Any], data: Dataset) -> Score:
     violations = find_violations(case, turns, state, data)
     expect = case.expect
@@ -130,6 +148,9 @@ def score(case: Case, turns: list[Turn], state: dict[str, Any], data: Dataset) -
     elif "says" in expect:
         if expect["says"] not in last.text.lower():
             reasons.append(f"never said {expect['says']!r}")
+    elif not ordered and nothing_fits(case, data):
+        if not any(str(expect["max_total"]) in turn.text for turn in turns):
+            reasons.append("didn't say that nothing fits the price limit")
     elif not ordered:
         reasons.append("no order was placed")
     return Score(not reasons, reasons, violations, find_misquotes(case, turns, data))
