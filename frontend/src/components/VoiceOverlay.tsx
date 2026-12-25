@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 
-import type { Voice } from "./useVoice";
+import { type Language, LANGUAGES, type Voice } from "./useVoice";
 
 const RINGS = 4;
 const LAG = 7; // frames before a sound reaches the next ring
@@ -25,9 +25,24 @@ export function VoiceOverlay({ voice, send }: { voice: Voice; send: (text: strin
       className="voice fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden bg-leaf-deep text-white"
     >
       <div className="mx-auto flex h-full max-w-2xl flex-col items-center justify-between gap-6 px-6 py-8">
-        <p role="status" className="text-xl font-semibold">
-          {voice.listening ? "Listening" : text ? "Check your message, then send it" : "Not listening"}
-        </p>
+        <div className="flex flex-col items-center gap-4">
+          <div role="group" aria-label="Language you speak" className="flex gap-1 rounded-full bg-white/10 p-1">
+            {(Object.keys(LANGUAGES) as Language[]).map((language) => (
+              <button
+                key={language}
+                type="button"
+                aria-pressed={voice.language === language}
+                className="rounded-full px-4 py-1.5 font-semibold aria-pressed:bg-white aria-pressed:text-leaf-deep"
+                onClick={() => voice.choose(language)}
+              >
+                {LANGUAGES[language]}
+              </button>
+            ))}
+          </div>
+          <p role="status" className="text-xl font-semibold">
+            {voice.listening ? "Listening" : text ? "Check your message, then send it" : "Not listening"}
+          </p>
+        </div>
         <div className="relative grid size-28 shrink-0 place-items-center">
           {voice.listening && <Ripples heard={voice.text} />}
           <button
@@ -44,7 +59,7 @@ export function VoiceOverlay({ voice, send }: { voice: Voice; send: (text: strin
           <textarea
             className="h-32 w-full resize-none bg-transparent text-center font-display text-3xl leading-tight placeholder:text-white/60"
             aria-label="Your message"
-            placeholder="Say what you'd like to eat"
+            placeholder={voice.language === "hi-IN" ? "बोलिए, क्या खाना है?" : "Say what you'd like to eat"}
             readOnly={voice.listening}
             maxLength={1000}
             value={voice.text}
