@@ -14,5 +14,7 @@ services:
         sync: false
       - key: LLM_API_KEY
         sync: false
+      - key: LLM_FALLBACK_API_KEY # optional; needs its own credit
+        sync: false
       - key: LLM_MODEL
         sync: false

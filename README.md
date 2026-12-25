@@ -42,6 +42,10 @@ Genie works with any OpenAI-compatible endpoint that supports tool calling, such
 OpenRouter. Set `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL` in `backend/.env`. Everything except
 the chat works without them.
 
+`LLM_FALLBACK_API_KEY` is optional. If the first key fails before a reply starts, for example because its
+credit ran out, Genie retries with this one. It should belong to another account or provider
+(`LLM_FALLBACK_BASE_URL`, `LLM_FALLBACK_MODEL`), because keys on one account share its credit.
+
 Tests use a second, empty database, which they wipe on each run:
 
 ```bash

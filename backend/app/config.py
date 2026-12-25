@@ -37,6 +37,11 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://openrouter.ai/api/v1"
     llm_api_key: str = ""
     llm_model: str = ""
+    # Used when the first key fails, for example out of credit. It needs its own credit, so another
+    # account or provider. The URL and model default to the ones above.
+    llm_fallback_api_key: str = ""
+    llm_fallback_base_url: str = ""
+    llm_fallback_model: str = ""
     # USD per million tokens, for the cost figures. Zero for a free tier.
     llm_price_in: float = 0
     llm_price_out: float = 0

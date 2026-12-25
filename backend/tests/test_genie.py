@@ -1,7 +1,9 @@
 """Genie with a scripted model. The graph, MCP server and database are real; only the model's
 choices are fixed, so these tests prove what the code guarantees whatever a model does."""
 
+import asyncio
 import json
+import re
 
 import pytest
 from langchain_core.language_models import BaseChatModel
@@ -104,6 +106,62 @@ async def test_missing_key_is_explained(http, shopper, monkeypatch):
     user = await shopper()
     response = await http.post("/api/chat", json={"message": "hi"}, headers=user.headers)
     assert "Set LLM_API_KEY" in response.text
+
+
+@pytest.fixture
+async def provider(monkeypatch):
+    """A tiny model provider that has no credit for the key "empty"."""
+    keys = []
+
+    async def handle(reader, writer):
+        head = (await reader.readuntil(b"\r\n\r\n")).decode()
+        length = int(re.search(r"content-length: (\d+)", head, re.IGNORECASE)[1])
+        await reader.readexactly(length)
+        keys.append(re.search(r"Bearer (\S+)", head)[1])
+        status, kind = "200 OK", "text/event-stream"
+        delta = {"index": 0, "delta": {"role": "assistant", "content": "Hello!"}}
+        chunk = {"id": "x", "object": "chat.completion.chunk", "created": 0, "model": "m"}
+        body = f"data: {json.dumps(chunk | {'choices': [delta]})}\n\ndata: [DONE]\n\n"
+        if keys[-1] == "empty":
+            status, kind = "402 Payment Required", "application/json"
+            body = '{"error": {"message": "no credit"}}'
+        writer.write(
+            f"HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {len(body)}\r\n"
+            f"Connection: close\r\n\r\n{body}".encode()
+        )
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    settings = get_settings()
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setattr(
+        settings, "llm_base_url", f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1"
+    )
+    monkeypatch.setattr(settings, "llm_model", "m")
+    monkeypatch.setattr(settings, "llm_api_key", "empty")
+    model_module.get_model.cache_clear()
+    yield keys
+    model_module.get_model.cache_clear()
+    server.close()
+
+
+@pytest.mark.parametrize(
+    ("backup", "tried", "reply"),
+    [
+        ("funded", ["empty", "funded"], "Hello!"),
+        ("empty", ["empty", "empty"], "run out of credit"),
+        ("", ["empty"], "run out of credit"),
+    ],
+)
+async def test_backup_key_when_credit_runs_out(
+    http, shopper, provider, monkeypatch, backup, tried, reply
+):
+    monkeypatch.setattr(get_settings(), "llm_fallback_api_key", backup)
+    user = await shopper()
+    response = await http.post("/api/chat", json={"message": "hi"}, headers=user.headers)
+    assert reply in response.text
+    assert provider == tried
 
 
 async def test_order_waits_for_yes(chat):
