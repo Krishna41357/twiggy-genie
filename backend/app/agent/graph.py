@@ -158,6 +158,19 @@ async def use_tool_from_code(
     return outcome, [request, message]
 
 
+def offered_tools(run: Run, cart: dict[str, Any]) -> list[dict[str, Any]]:
+    """Only the tools that have something to work on.
+
+    Decided from the cart and the orders, never from the message, so no wording can bring one back.
+    """
+    hidden = set()
+    if not cart.get("items"):
+        hidden.add("update_cart_item")
+    if not run.context.history:
+        hidden |= {"track_order", "cancel_order"}
+    return [d for d in run.context.tools.definitions if d["function"]["name"] not in hidden]
+
+
 def searches_this_turn(messages: list[AnyMessage]) -> int:
     start = max(i for i, m in enumerate(messages) if isinstance(m, HumanMessage))
     asked = [c["name"] for m in messages[start:] if isinstance(m, AIMessage) for c in m.tool_calls]
@@ -265,7 +278,7 @@ async def think(state: GenieState, runtime: Run) -> Command[Literal["act", "__en
         f"{SYSTEM}\n\n{situation(context.profile, cart, context.history, state.get('chat_limit'))}"
     )
 
-    definitions = list(context.tools.definitions)
+    definitions = offered_tools(runtime, cart)
     if state.get("asked"):
         system += "\nYou just asked a question. Don't ask another. Pick a good default and say so."
     else:
@@ -309,7 +322,6 @@ async def think(state: GenieState, runtime: Run) -> Command[Literal["act", "__en
 
 async def act(state: GenieState, runtime: Run) -> Command[Literal["think", "__end__"]]:
     calls = state["messages"][-1].tool_calls
-    allowed = {d["function"]["name"] for d in runtime.context.tools.definitions}
     results: list[AnyMessage] = []
     preview = None
     to_cancel = None
@@ -336,10 +348,10 @@ async def act(state: GenieState, runtime: Run) -> Command[Literal["think", "__en
             if searches > MAX_SEARCHES:
                 results.append(not_run(call, SEARCHED_ENOUGH))
                 continue
-        if call["name"] not in allowed:
+        if call["name"] not in {d["function"]["name"] for d in offered_tools(runtime, cart)}:
             results.append(
                 ToolMessage(
-                    json.dumps({"error": {"code": "NOT_ALLOWED", "message": "No such tool."}}),
+                    json.dumps({"error": {"code": "NOT_ALLOWED", "message": "Not available now."}}),
                     tool_call_id=call["id"],
                     name=call["name"],
                 )

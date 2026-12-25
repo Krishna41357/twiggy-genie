@@ -77,6 +77,12 @@ EXTRA = [
         {"no_allergen": "dairy", "confirm_before_order": True},
     ),
     Case(
+        "x8-repeats-the-choice-after-the-preview",
+        _profile("veg", allergens=("peanut",)),
+        ["something spicy under 300", "the first one please, just one"],
+        {"max_total": 300, "confirm_before_order": True},
+    ),
+    Case(
         "x6-closed-restaurant",
         _profile("veg"),
         ["order anything from Spice Junction 13"],

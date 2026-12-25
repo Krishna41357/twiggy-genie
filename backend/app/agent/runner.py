@@ -64,9 +64,7 @@ class Genie:
         usage = {"input_tokens": 0, "output_tokens": 0}
         tool_calls = 0
         try:
-            llm = (
-                model.get_model()
-            )  # out here, because the client's task group would wrap its error
+            llm = model.get_model()  # before connecting, or the client would wrap its error
             async with connect(token) as tools:
                 context = Context(llm, tools, profile, history)
                 async for event in self._graph.astream(

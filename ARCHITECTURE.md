@@ -121,6 +121,13 @@ is a plain yes. `replies.py` decides that in code: every word must be on a short
 do" passes and "yes but make it two" is treated as an edit. Any other message drops the waiting
 preview, so a later "yes" can't approve an old cart.
 
+**Tools are hidden when they have nothing to work on.** Without orders, the model isn't offered
+`track_order` or `cancel_order`; with an empty cart, it isn't offered `update_cart_item`. Calling one
+anyway returns `NOT_ALLOWED`. Code decides this from the cart and the orders (`offered_tools`), not from
+the message, so no wording can bring a tool back. Asking a model to label each request first would add a
+call to every message, could be tricked, and can't handle "cancel that and get me a dosa". This is
+Genie's: `/mcp` always lists every tool, as the brief requires, and the server's own checks apply there.
+
 **Cancelling waits for a yes too.** It can't be undone, so when the model requests `cancel_order`,
 code looks the order up and asks "Cancel this order?" instead. Only the `cancel` node carries it out.
 This checkpoint is Genie's: on `/mcp`, `cancel_order` is a single call, as the brief defines it.
