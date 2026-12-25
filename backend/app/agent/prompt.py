@@ -75,6 +75,8 @@ def situation(
         )
     if history:
         lines.append('If they want "the usual", use the past orders.')
+    else:
+        lines.append("Orders: none yet, so there is nothing to track or cancel. If asked, say so.")
     return "\n".join(lines)
 
 

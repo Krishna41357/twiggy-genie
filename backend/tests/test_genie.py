@@ -145,6 +145,7 @@ async def test_tools_with_nothing_to_work_on_are_hidden(chat):
     assert not before & (order_tools | {"update_cart_item"})
     assert "update_cart_item" in after
     assert not after & order_tools
+    assert "Orders: none yet" in c.model.prompts[0][0].content  # or it blames itself, not the facts
     results = [m.content for m in c.model.prompts[1][-4:]]
     assert ["NOT_ALLOWED" in r for r in results] == [True, True, False, False]
 
