@@ -7,8 +7,8 @@ from langchain_openai import ChatOpenAI
 
 from app.config import get_settings
 
-# OpenRouter holds back credit for the longest reply a request allows, so without a limit a few
-# chats at once can use up a small balance. It counts thinking too; the longest seen is about 3,000.
+# OpenRouter refuses a request that might cost more than the credit left, so an open-ended reply can
+# block other chats on a small balance. Thinking counts too; the longest seen is about 3,000 tokens.
 MAX_REPLY_TOKENS = 6000
 
 
