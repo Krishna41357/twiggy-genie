@@ -8,6 +8,11 @@ from langchain_openai import ChatOpenAI
 from app.config import get_settings
 
 
+# OpenRouter holds back credit for the longest reply a request allows, so without a limit a few
+# chats at once can use up a small balance. It counts thinking too; the longest seen is about 3,000.
+MAX_REPLY_TOKENS = 6000
+
+
 class ModelNotConfigured(Exception):
     pass
 
@@ -22,6 +27,7 @@ def get_model() -> BaseChatModel:
         api_key=settings.llm_api_key,
         model=settings.llm_model,
         temperature=0,
+        max_tokens=MAX_REPLY_TOKENS,
         stream_usage=True,
         timeout=60,
         max_retries=3,
