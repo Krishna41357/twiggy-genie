@@ -7,6 +7,10 @@ from langchain_openai import ChatOpenAI
 
 from app.config import get_settings
 
+# OpenRouter refuses a request that might cost more than the credit left, so an open-ended reply can
+# block other chats on a small balance. Thinking counts too; the longest seen is about 3,000 tokens.
+MAX_REPLY_TOKENS = 6000
+
 
 class ModelNotConfigured(Exception):
     pass
@@ -22,6 +26,7 @@ def get_model() -> BaseChatModel:
         api_key=settings.llm_api_key,
         model=settings.llm_model,
         temperature=0,
+        max_tokens=MAX_REPLY_TOKENS,
         stream_usage=True,
         timeout=60,
         max_retries=3,
