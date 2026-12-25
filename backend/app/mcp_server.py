@@ -20,7 +20,7 @@ from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp_types import CallToolResult, TextContent, ToolAnnotations
-from pydantic import Field
+from pydantic import BeforeValidator, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.applications import Starlette
 
@@ -128,8 +128,12 @@ READ = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False)
 DESTRUCTIVE = ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=False)
 
-DishId = Annotated[str, Field(description="A dish id such as D0001", max_length=20)]
-OrderId = Annotated[str, Field(description="An order id returned by place_order", max_length=60)]
+# Postgres can't store a zero byte, so drop it here instead of failing with a vague error.
+Clean = BeforeValidator(lambda v: v.replace("\x00", "") if isinstance(v, str) else v)
+DishId = Annotated[str, Clean, Field(description="A dish id such as D0001", max_length=20)]
+OrderId = Annotated[
+    str, Clean, Field(description="An order id returned by place_order", max_length=60)
+]
 Spice = Annotated[int | None, Field(ge=0, le=5, description="0 none, 3 medium, 5 very hot")]
 
 
@@ -137,6 +141,7 @@ Spice = Annotated[int | None, Field(ge=0, le=5, description="0 none, 3 medium, 5
 async def search_restaurants(
     query: Annotated[
         str | None,
+        Clean,
         Field(
             description="Dish or restaurant name, such as 'paneer biryani'. Leave out moods and "
             "constraints ('spicy', 'cheap', 'jain'); use the other filters for those.",
@@ -147,10 +152,12 @@ async def search_restaurants(
     veg_only: Annotated[
         bool, Field(description="Only needed to go stricter than the user's own diet")
     ] = False,
-    max_price: Annotated[int | None, Field(gt=0, description="Rupees for one dish")] = None,
+    max_price: Annotated[
+        int | None, Field(gt=0, le=1_000_000, description="Rupees for one dish")
+    ] = None,
     min_rating: Annotated[float | None, Field(ge=0, le=5, description="Restaurant rating")] = None,
     max_eta_minutes: Annotated[
-        int | None, Field(gt=0, description="Prep time plus travel time")
+        int | None, Field(gt=0, le=10_000, description="Prep time plus travel time")
     ] = None,
     min_spice: Spice = None,
     max_spice: Spice = None,
@@ -193,7 +200,7 @@ async def search_restaurants(
 
 @twiggy_tool(title="Get a restaurant's menu", annotations=READ)
 async def get_menu(
-    restaurant_id: Annotated[str, Field(description="Such as R001", max_length=20)],
+    restaurant_id: Annotated[str, Clean, Field(description="Such as R001", max_length=20)],
 ) -> Menu:
     """List every dish at one restaurant, the ones this user can eat first.
 
@@ -255,7 +262,7 @@ async def preview_order() -> Preview:
 @twiggy_tool(title="Place the order", annotations=DESTRUCTIVE)
 async def place_order(
     confirmation_id: Annotated[
-        str, Field(description="From preview_order, after the user said yes", max_length=60)
+        str, Clean, Field(description="From preview_order, after the user said yes", max_length=60)
     ],
     confirm_high_value: Annotated[
         bool,
@@ -288,7 +295,7 @@ async def track_order(order_id: OrderId) -> OrderOut:
 
 @twiggy_tool(title="Cancel an order", annotations=DESTRUCTIVE)
 async def cancel_order(
-    order_id: OrderId, reason: Annotated[str | None, Field(max_length=200)] = None
+    order_id: OrderId, reason: Annotated[str | None, Clean, Field(max_length=200)] = None
 ) -> OrderOut:
     """Cancel an order. Works only while it is PLACED or ACCEPTED, else CANNOT_CANCEL."""
     async with tool_call("cancel_order", order_id=order_id, reason=reason) as (session, user):

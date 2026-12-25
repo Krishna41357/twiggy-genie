@@ -10,39 +10,45 @@ from app.geo import CITY_CENTRES, parse_city
 
 # ---------- Profile ----------
 
-ALLERGEN_ALIASES: dict[str, list[Allergen]] = {
-    "milk": [Allergen.DAIRY],
-    "lactose": [Allergen.DAIRY],
-    "wheat": [Allergen.GLUTEN],
-    "groundnut": [Allergen.PEANUT],
-    "nut": [Allergen.PEANUT, Allergen.TREE_NUT],  # ambiguous, so take the safer reading
-    "cashew": [Allergen.TREE_NUT],
-    "almond": [Allergen.TREE_NUT],
-    "prawn": [Allergen.SHELLFISH],
-    "shrimp": [Allergen.SHELLFISH],
-    "crab": [Allergen.SHELLFISH],
-    "soya": [Allergen.SOY],
+ALLERGEN_WORDS: dict[Allergen, str] = {
+    Allergen.DAIRY: "milk lactose cheese paneer butter ghee cream curd dahi yogurt yoghurt whey casein",
+    Allergen.GLUTEN: "wheat maida atta barley rye semolina",
+    Allergen.PEANUT: "groundnut moongfali mungfali",
+    Allergen.TREE_NUT: "cashew kaju almond badam walnut akhrot pistachio pista hazelnut pecan",
+    Allergen.SHELLFISH: "prawn shrimp crab lobster crustacean",
+    Allergen.SOY: "soya soybean tofu",
 }
+ALLERGEN_ALIASES: dict[str, list[str]] = {
+    word: [allergen] for allergen, words in ALLERGEN_WORDS.items() for word in words.split()
+} | {
+    "nut": [Allergen.PEANUT, Allergen.TREE_NUT],  # ambiguous, so take the safer reading
+    "seafood": [Allergen.SHELLFISH, "fish"],  # the dataset has no fish label, so match the name
+}
+
+
+def _known(word: str) -> list[str]:
+    for form in (word, word.removesuffix("s")):
+        if form in Allergen:
+            return [form]
+        if form in ALLERGEN_ALIASES:
+            return ALLERGEN_ALIASES[form]
+    return []
 
 
 def split_allergens(values: list[str]) -> tuple[list[Allergen], list[str]]:
     """Map free-text allergies to dataset labels. Returns (known, everything else)."""
-    known: set[Allergen] = set()
-    other: set[str] = set()
+    found: set[str] = set()
     for value in values:
-        key = "_".join(str(value).lower().replace("-", " ").replace("_", " ").split())
-        if not key:
+        words = str(value).lower().replace("-", " ").replace("_", " ").split()
+        if not words:
             continue
-        for form in (key, key.removesuffix("s")):
-            if form in Allergen:
-                known.add(Allergen(form))
-                break
-            if form in ALLERGEN_ALIASES:
-                known.update(ALLERGEN_ALIASES[form])
-                break
-        else:
-            other.add(key.replace("_", " "))
-    return sorted(known), sorted(other)
+        # The whole phrase first ("tree nuts"), then its words ("dairy products"). A phrase such as
+        # "peanut butter" blocks both, which is the safe side.
+        found.update(
+            _known("_".join(words)) or [a for w in words for a in _known(w)] or [" ".join(words)]
+        )
+    known = {Allergen(a) for a in found if a in Allergen}
+    return sorted(known), sorted(a for a in found if a not in Allergen)
 
 
 def _parse_diet(value: object) -> object:

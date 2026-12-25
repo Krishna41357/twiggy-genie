@@ -475,3 +475,18 @@ async def test_rest_and_mcp_share_the_rules(shopper, http):
     assert response.json()["error"]["code"] == "DIET_CONFLICT"
     await user.call("add_to_cart", dish_id="D0001")
     assert (await http.get("/api/cart", headers=user.headers)).json()["total"] == 343
+
+
+async def test_zero_bytes_get_a_clear_answer(shopper):
+    user = await shopper()
+    await user.refused(ErrorCode.CONFIRMATION_INVALID, "place_order", confirmation_id="cnf\x00")
+    await user.refused(ErrorCode.NOT_FOUND, "track_order", order_id="ord\x00")
+    await user.refused(ErrorCode.NOT_FOUND, "get_menu", restaurant_id="R\x00999")
+    await user.call("search_restaurants", query="dosa\x00", max_price=1_000_000)
+
+
+async def test_seafood_allergy_blocks_shellfish_and_fish(shopper):
+    user = await shopper(diet="nonveg", allergens=["seafood"], city="Mumbai")
+    for name in ("Crab Masala", "Fish Fry"):
+        dish = await find_dish(Dish.name.startswith(name), city="Mumbai")
+        await user.refused(ErrorCode.ALLERGEN_CONFLICT, "add_to_cart", dish_id=dish.id)
