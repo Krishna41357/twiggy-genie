@@ -80,14 +80,12 @@ class Genie:
                         emit(event)
         except model.ModelNotConfigured:
             emit({"type": "error", "text": "Genie has no language model yet. Set LLM_API_KEY."})
-        except Exception:
+        except Exception as error:
             logger.exception("Chat turn failed")
-            emit(
-                {
-                    "type": "error",
-                    "text": "Genie hit a problem and stopped. Check your orders, then try again.",
-                }
-            )
+            reason = "Genie hit a problem and stopped."
+            if model.out_of_credit(error):
+                reason = "Genie's AI model has run out of credit. Your cart and orders still work."
+            emit({"type": "error", "text": f"{reason} Check your orders, then try again."})
         settings = get_settings()
         cost = (
             usage["input_tokens"] * settings.llm_price_in
