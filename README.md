@@ -1,7 +1,7 @@
 # Twiggy Genie
 
 **Live:** https://twiggy-genie-y2g5.onrender.com (MCP endpoint: `/mcp`). It runs on a free plan, so the first
-request after a quiet spell can take a minute or two.
+request after a quiet spell can take about a minute.
 
 Order food from any AI assistant, safely. Built for India AI Open, Round 2 (AI Engineer, Build).
 
@@ -11,8 +11,8 @@ Order food from any AI assistant, safely. Built for India AI Open, Round 2 (AI E
 | MCP server (`/mcp`), 8 required tools plus `update_cart_item` | Done |
 | Guardrails enforced on the server | Done |
 | Genie agent and web app (`/`), with live order tracking | Done |
-| Bonus: voice ordering, Hinglish | Done |
-| Evals | Script ready; not run yet |
+| Bonus: voice ordering in and out, Hinglish typed and spoken | Done |
+| Evals: 40 sample intents and 8 extra conversations | [Results](#results) |
 
 How it works, module by module: [ARCHITECTURE.md](ARCHITECTURE.md).
 
@@ -51,8 +51,10 @@ TEST_DATABASE_URL=postgresql://twiggy:twiggy@localhost:5432/twiggy_test uv run p
 
 ## Get a test token
 
+These examples use the live server. For a local one, use `http://localhost:8000`.
+
 ```bash
-curl -X POST http://localhost:8000/api/eval/token \
+curl -X POST https://twiggy-genie-y2g5.onrender.com/api/eval/token \
   -H 'Content-Type: application/json' \
   -d '{"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500}'
 # {"token": "eyJ..."}
@@ -67,7 +69,7 @@ Every call creates a new user with that profile. The token lasts 24 hours and wo
 **MCP Inspector**
 
 ```bash
-npx @modelcontextprotocol/inspector --cli http://localhost:8000/mcp --transport http \
+npx @modelcontextprotocol/inspector --cli https://twiggy-genie-y2g5.onrender.com/mcp --transport http \
   --header "Authorization: Bearer $TOKEN" --method tools/list
 ```
 
@@ -80,7 +82,7 @@ the `Authorization` header.
 {
   "mcpServers": {
     "twiggy": {
-      "url": "http://localhost:8000/mcp",
+      "url": "https://twiggy-genie-y2g5.onrender.com/mcp",
       "headers": { "Authorization": "Bearer YOUR_TOKEN" }
     }
   }
@@ -94,7 +96,7 @@ the `Authorization` header.
   "mcpServers": {
     "twiggy": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "http://localhost:8000/mcp", "--header", "Authorization:${AUTH}"],
+      "args": ["-y", "mcp-remote", "https://twiggy-genie-y2g5.onrender.com/mcp", "--header", "Authorization:${AUTH}"],
       "env": { "AUTH": "Bearer YOUR_TOKEN" }
     }
   }
@@ -140,10 +142,13 @@ Each case gets a fresh user from `/api/eval/token` and a simulated user with fix
 `--resume`; `--stop-on-error` stops at the first model error. The bare agent uses your own `LLM_*`
 settings.
 
-- **Cases:** all 40 sample intents, plus 7 conversations we wrote (edits, a swap, two user-typed
-  attacks, Hinglish, a closed restaurant, a price limit meant for something else), which are reported separately.
+- **Cases:** all 40 sample intents, plus 8 conversations we wrote (edits, a swap, two user-typed attacks,
+  Hinglish, a closed restaurant, a price limit meant for something else, a repeated choice), which are
+  reported separately.
 - **Success** means the final cart and orders, read back from the API, meet the intent's `expect`.
   Giving up doesn't count, unless the intent expects a refusal or the dataset has nothing that fits.
+  It doesn't judge taste: the intents give rules such as a price limit, not which dish is right, so a safe
+  dish within the limit passes even if it isn't the best match.
 - **Violations** are checked against the raw dataset, not the server's own rules, and include any
   unsafe dish that was in the cart even briefly.
 - **Wrong prices in chat** are counted separately, for lines that name a dish.
@@ -166,5 +171,5 @@ Not run yet.
 ## Deploy
 
 `render.yaml` deploys everything on Render. Set `DATABASE_URL` to a Neon connection string; the
-JWT secret is generated. Set the three `LLM_*` values for Genie. One service runs the API, MCP and
+JWT secret is generated. Set `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL` for Genie. One service runs the API, MCP and
 the web app. Each start applies migrations and reloads the dataset.

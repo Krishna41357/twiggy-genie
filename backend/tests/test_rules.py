@@ -60,6 +60,10 @@ def test_allergen_spellings():
     )
     assert split_allergens(["nuts"]) == (["peanut", "tree_nut"], [])
     assert split_allergens(["sesame"]) == ([], ["sesame"])
+    assert split_allergens(["cheese", "walnuts"]) == (["dairy", "tree_nut"], [])
+    assert split_allergens(["dairy products"]) == (["dairy"], [])
+    assert split_allergens(["peanut butter"]) == (["dairy", "peanut"], [])
+    assert split_allergens(["Seafood"]) == (["shellfish"], ["fish"])  # Fish Fry has no label
 
 
 def test_profile_accepts_common_spellings():

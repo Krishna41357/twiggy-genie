@@ -16,8 +16,10 @@ type Browser = { SpeechRecognition?: new () => Recognition; webkitSpeechRecognit
 const { SpeechRecognition, webkitSpeechRecognition } = window as Browser;
 const Recognizer = SpeechRecognition ?? webkitSpeechRecognition;
 
-// Indian English writes Hinglish in Latin letters, which Genie's yes/no and price checks can read.
-const LANGUAGE = "en-IN";
+// Recognition listens for one language at a time. The Hindi one also follows English words mixed in.
+export const LANGUAGES = { "en-IN": "English", "hi-IN": "हिन्दी / Hinglish" };
+export type Language = keyof typeof LANGUAGES;
+const SAVED = "genie-voice-language";
 
 const PROBLEMS: Record<string, string> = {
   "not-allowed": "Your browser is blocking the microphone. Allow it for this site, or type instead.",
@@ -26,10 +28,12 @@ const PROBLEMS: Record<string, string> = {
   network: "Speech recognition needs the internet. Try again, or type instead.",
 };
 
+const isHindi = (text: string) => /[\u0900-\u097f]/.test(text);
+
 /** Turn a chat reply into something that sounds right when read out. */
 function speakable(text: string) {
   return text
-    .replace(/₹\s?([\d,]*\d)/g, "$1 rupees")
+    .replace(/₹\s?([\d,]*\d)/g, isHindi(text) ? "$1 रुपये" : "$1 rupees")
     .replace(/×/g, "")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/^\s*[-*]\s+/gm, "")
@@ -42,6 +46,9 @@ export type Voice = ReturnType<typeof useVoice>;
 export function useVoice() {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
+  const [language, setLanguage] = useState<Language>(() =>
+    localStorage.getItem(SAVED) === "hi-IN" ? "hi-IN" : "en-IN",
+  );
   const [listening, setListening] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [problem, setProblem] = useState<string>();
@@ -53,12 +60,11 @@ export function useVoice() {
     setProblem(undefined);
   }
 
-  function listen() {
+  function listen(before = text.trim(), lang = language) {
     if (!Recognizer) return;
     quiet(); // or it would hear Genie's own "Shall I place it?"
-    const before = text.trim(); // speaking again adds to what is there
     const session = new Recognizer();
-    session.lang = LANGUAGE;
+    session.lang = lang;
     session.interimResults = true;
     session.onresult = ({ results }) => {
       const heard = Array.from(results, (result) => result[0].transcript).join("").trim();
@@ -75,6 +81,19 @@ export function useVoice() {
     setListening(true);
   }
 
+  /** Start over in the other language: what was heard so far was probably wrong. */
+  function choose(lang: Language) {
+    if (lang === language) return;
+    localStorage.setItem(SAVED, lang);
+    setLanguage(lang);
+    setText("");
+    const session = recognition.current;
+    if (!listening || !session) return listen("", lang);
+    session.onresult = () => {};
+    session.onend = () => recognition.current === session && listen("", lang); // one at a time
+    session.abort();
+  }
+
   function close() {
     const session = recognition.current;
     recognition.current = undefined;
@@ -88,7 +107,7 @@ export function useVoice() {
   function speak(reply: string) {
     if (!window.speechSynthesis || !reply) return;
     const utterance = new SpeechSynthesisUtterance(speakable(reply));
-    utterance.lang = LANGUAGE;
+    utterance.lang = isHindi(reply) ? "hi-IN" : "en-IN";
     utterance.onend = utterance.onerror = () => setSpeaking(false);
     window.speechSynthesis.cancel();
     window.speechSynthesis.speak(utterance);
@@ -115,7 +134,9 @@ export function useVoice() {
       setOpen(true);
       listen();
     },
-    listen,
+    listen: () => listen(), // speaking again adds to what is there
+    language,
+    choose,
     close,
     finish: () => recognition.current?.stop(),
     speak,

@@ -144,7 +144,9 @@ because a misheard word could otherwise become a wrong order or a "yes". They ca
 more first. The message then goes through the same checks as a typed one, and gets a spoken reply. The
 microphone never opens by itself. Loudness is measured in the browser and not sent. On phones the
 ripples follow the words instead, because recognition needs the microphone to itself. Browsers without
-speech recognition show no microphone button. In Chrome, the audio goes to Google to be recognised.
+speech recognition show no microphone button. A switch picks English or Hindi/Hinglish, because browsers
+listen for one language at a time. Hindi arrives in its own script, so `hindi.py` respells the words that
+the yes/no and price checks look for; the model gets the user's own text. In Chrome, the audio goes to Google to be recognised.
 
 **Spending limits come from the profile and the chat.** `GenieState` holds both. `profile_budget` is
 refreshed from the profile on every message, so a change made mid-chat counts at once. `chat_limit` is

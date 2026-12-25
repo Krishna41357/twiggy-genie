@@ -3,11 +3,14 @@
 An order's status is a function of how long ago it was placed. `advance` applies whichever steps
 are due, one at a time. It runs whenever someone reads an order and also from a background loop,
 so a server that slept or restarted catches up with correct timestamps and loses nothing.
+
+The loop leaves the database alone when no order can be moving, so a serverless one can sleep.
 """
 
 import asyncio
 import logging
 import math
+import time
 from datetime import datetime, timedelta
 
 from sqlalchemy import select
@@ -18,6 +21,7 @@ from app.enums import OrderStatus
 from app.models import Order, OrderEvent, utcnow
 
 logger = logging.getLogger(__name__)
+_busy_until = 0.0  # by the monotonic clock; no order placed here is unfinished after this
 
 ALLOWED_TRANSITIONS: dict[OrderStatus, set[OrderStatus]] = {
     OrderStatus.PLACED: {OrderStatus.ACCEPTED, OrderStatus.CANCELLED},
@@ -85,10 +89,18 @@ async def tick() -> int:
         return sum(advance(order, now) for order in orders)
 
 
+def expect_movement() -> None:
+    """Keep the loop checking for as long as an order placed now takes to be delivered."""
+    global _busy_until
+    _busy_until = time.monotonic() + get_settings().sim_delivered_after + 30
+
+
 async def run_simulator() -> None:
+    expect_movement()  # orders from before a restart
     while True:
         try:
-            await tick()
+            if time.monotonic() < _busy_until:
+                await tick()
         except Exception:
             logger.exception("Simulator tick failed; trying again")
         await asyncio.sleep(get_settings().sim_tick_seconds)

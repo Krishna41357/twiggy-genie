@@ -3,8 +3,9 @@
 from fastapi import APIRouter, Depends
 
 from app.api.deps import CurrentUser, Session, limit_auth, limit_eval_tokens
+from app.config import get_settings
 from app.schemas import EvalProfile, LoginInput, ProfileInput, ProfileOut, SignupInput, TokenOut
-from app.security import issue_token
+from app.security import issue_token, rate_limiter
 from app.services import accounts
 
 router = APIRouter(prefix="/api", tags=["accounts"])
@@ -18,6 +19,8 @@ async def sign_up(body: SignupInput, session: Session) -> TokenOut:
 
 @router.post("/auth/login", dependencies=[Depends(limit_auth)])
 async def log_in(body: LoginInput, session: Session) -> TokenOut:
+    # Per account too: an address in a header can be faked, so the limit above isn't enough.
+    rate_limiter.check(f"login:{body.email.lower()}", get_settings().auth_requests_per_minute)
     return TokenOut(token=issue_token(await accounts.log_in(session, body.email, body.password)))
 
 

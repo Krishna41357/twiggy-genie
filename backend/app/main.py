@@ -13,9 +13,8 @@ from sqlalchemy import func, select
 
 from app.agent.runner import open_genie
 from app.api import accounts, chat, commerce
-from app.api.deps import Session
 from app.config import get_settings
-from app.db import engine
+from app.db import engine, session_scope
 from app.errors import TwiggyError
 from app.mcp_server import build_mcp_app
 from app.models import Dish, Restaurant
@@ -27,6 +26,7 @@ WEB_APP = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 def create_app() -> FastAPI:
     settings = get_settings()
     mcp_app = build_mcp_app()
+    counts: dict[str, int] = {}
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -55,12 +55,14 @@ def create_app() -> FastAPI:
         return JSONResponse(error.as_dict(), status_code=error.http_status)
 
     @app.get("/health", tags=["ops"])
-    async def health(session: Session) -> dict[str, int | str]:
-        return {
-            "status": "ok",
-            "restaurants": await session.scalar(select(func.count()).select_from(Restaurant)),
-            "dishes": await session.scalar(select(func.count()).select_from(Dish)),
-        }
+    async def health() -> dict[str, int | str]:
+        """Counts the dataset once. The host calls this every few seconds, which would otherwise
+        keep a serverless database awake and use up its free hours."""
+        if not counts:
+            async with session_scope() as session:
+                for name, model in (("restaurants", Restaurant), ("dishes", Dish)):
+                    counts[name] = await session.scalar(select(func.count()).select_from(model))
+        return {"status": "ok"} | counts
 
     app.include_router(accounts.router)
     app.include_router(commerce.router)

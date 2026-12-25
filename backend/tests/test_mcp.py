@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 from datetime import timedelta
 
 import pytest
@@ -10,6 +11,7 @@ from sqlalchemy import func, select, update
 from app.db import session_scope
 from app.enums import Allergen, ErrorCode, VegType
 from app.models import Confirmation, Dish, Order, Restaurant, ToolCall, utcnow
+from app.services import lifecycle
 from app.services.lifecycle import IllegalTransition, move_to, tick
 from tests.helpers import age_order, find_dish
 
@@ -416,6 +418,26 @@ async def test_simulator_catches_up_after_downtime(shopper):
     assert len(order["timeline"]) == 5
 
 
+async def test_simulator_only_checks_while_orders_can_move(monkeypatch):
+    checks = []
+
+    async def count():
+        checks.append(1)
+
+    async def one_loop(_):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(lifecycle, "tick", count)
+    monkeypatch.setattr(lifecycle.asyncio, "sleep", one_loop)
+    for busy, expected in ((True, 1), (False, 0)):
+        checks.clear()
+        monkeypatch.setattr(lifecycle, "expect_movement", lambda: None)
+        monkeypatch.setattr(lifecycle, "_busy_until", time.monotonic() + (60 if busy else -1))
+        with pytest.raises(asyncio.CancelledError):
+            await lifecycle.run_simulator()
+        assert len(checks) == expected
+
+
 async def test_cancel_window(shopper):
     user = await shopper()
     order_id = await place(user)
@@ -453,3 +475,18 @@ async def test_rest_and_mcp_share_the_rules(shopper, http):
     assert response.json()["error"]["code"] == "DIET_CONFLICT"
     await user.call("add_to_cart", dish_id="D0001")
     assert (await http.get("/api/cart", headers=user.headers)).json()["total"] == 343
+
+
+async def test_zero_bytes_get_a_clear_answer(shopper):
+    user = await shopper()
+    await user.refused(ErrorCode.CONFIRMATION_INVALID, "place_order", confirmation_id="cnf\x00")
+    await user.refused(ErrorCode.NOT_FOUND, "track_order", order_id="ord\x00")
+    await user.refused(ErrorCode.NOT_FOUND, "get_menu", restaurant_id="R\x00999")
+    await user.call("search_restaurants", query="dosa\x00", max_price=1_000_000)
+
+
+async def test_seafood_allergy_blocks_shellfish_and_fish(shopper):
+    user = await shopper(diet="nonveg", allergens=["seafood"], city="Mumbai")
+    for name in ("Crab Masala", "Fish Fry"):
+        dish = await find_dish(Dish.name.startswith(name), city="Mumbai")
+        await user.refused(ErrorCode.ALLERGEN_CONFLICT, "add_to_cart", dish_id=dish.id)

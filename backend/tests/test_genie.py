@@ -335,6 +335,8 @@ async def test_cancel_unknown_order_reaches_the_model(chat):
         ("no", Reply.NO),
         ("stop", Reply.NO),
         ("cancel the other one", Reply.OTHER),
+        ("हाँ कैंसिल कर दो", Reply.YES),
+        ("कैंसिल मत करो", Reply.NO),
     ],
 )
 def test_read_reply_when_cancelling(text, expected):
@@ -429,6 +431,16 @@ async def test_searching_stops_after_three(chat):
     assert c.tools == ["search_restaurants"]
 
 
+async def test_hindi_script_orders_and_limits(chat):
+    c = await chat()
+    await c.say("डोसा 150 के अंदर", [ADD, PREVIEW])
+    assert "raise the limit" in c.text
+    await c.say("हाँ")  # raises the limit only
+    assert await c.orders() == []
+    await c.say("हाँ, कर दो")
+    assert len(await c.orders()) == 1
+
+
 async def test_limit_can_be_kept_or_changed(chat):
     c = await chat()
     await c.say("a dosa under 150", [ADD, PREVIEW])
@@ -456,6 +468,11 @@ async def test_limit_can_be_kept_or_changed(chat):
         ("within 5 km", None),
         ("under 200 each", None),
         ("under 500 calories", None),
+        ("कुछ मीठा चाहिए 150 रुपये के अंदर", 150),
+        ("डोसा ₹१५० से कम", 150),
+        ("150 rupaye ke andar", 150),
+        ("200 तक", 200),
+        ("30 मिनट के अंदर", None),
         ("max 2 dosas", None),
         ("order 10 paneer biryanis for the office", None),
     ],
@@ -537,6 +554,10 @@ async def test_order_tracking_stream(chat, http, monkeypatch):
         ("haan kar do", Reply.YES),
         ("place it", Reply.YES),
         ("yes but no onion", Reply.OTHER),
+        ("ok do it", Reply.YES),
+        ("theek hai, do kar do", Reply.OTHER),  # "okay, make it two"
+        ("haan do", Reply.OTHER),
+        ("दो कर दो", Reply.OTHER),
         ("yes?", Reply.OTHER),
         ("do not place it", Reply.OTHER),
         ("no", Reply.NO),
@@ -545,6 +566,15 @@ async def test_order_tracking_stream(chat, http, monkeypatch):
         ("no, make it two", Reply.OTHER),
         ("please", Reply.OTHER),
         ("👍", Reply.OTHER),
+        ("हाँ", Reply.YES),
+        ("हां जी, ऑर्डर कर दो", Reply.YES),
+        ("प्लीज़ कर दीजिए", Reply.YES),
+        ("हाँ दो", Reply.OTHER),  # "yes, two" or "yes, give"
+        ("हाँ लेकिन दो कर दो", Reply.OTHER),
+        ("हाँ?", Reply.OTHER),
+        ("नहीं", Reply.NO),
+        ("मत करो", Reply.NO),
+        ("करो ना", Reply.OTHER),  # "do it, please", not a no
     ],
 )
 def test_read_reply(text, expected):

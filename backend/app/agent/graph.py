@@ -28,6 +28,7 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Command
 
+from app.agent.hindi import respell
 from app.agent.limits import WHOLE_ORDER, read_limit
 from app.agent.prompt import (
     SYSTEM,
@@ -236,7 +237,7 @@ def for_model(messages: list[AnyMessage]) -> list[AnyMessage]:
 def new_limit(text: str, state: GenieState) -> dict[str, Any]:
     if read_limit(text) is None:
         return {"chat_limit": read_limit(text, state.get("chat_limit"))}
-    whole_order = bool(WHOLE_ORDER.search(text))
+    whole_order = bool(WHOLE_ORDER.search(respell(text)))
     return {"chat_limit": read_limit(text), "whole_order": whole_order, "old_limit": None}
 
 
