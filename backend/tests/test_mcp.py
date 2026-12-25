@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 from datetime import timedelta
 
 import pytest
@@ -10,6 +11,7 @@ from sqlalchemy import func, select, update
 from app.db import session_scope
 from app.enums import Allergen, ErrorCode, VegType
 from app.models import Confirmation, Dish, Order, Restaurant, ToolCall, utcnow
+from app.services import lifecycle
 from app.services.lifecycle import IllegalTransition, move_to, tick
 from tests.helpers import age_order, find_dish
 
@@ -414,6 +416,26 @@ async def test_simulator_catches_up_after_downtime(shopper):
     order = await user.call("track_order", order_id=order_id)
     assert order["status"] == "DELIVERED"
     assert len(order["timeline"]) == 5
+
+
+async def test_simulator_only_checks_while_orders_can_move(monkeypatch):
+    checks = []
+
+    async def count():
+        checks.append(1)
+
+    async def one_loop(_):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(lifecycle, "tick", count)
+    monkeypatch.setattr(lifecycle.asyncio, "sleep", one_loop)
+    for busy, expected in ((True, 1), (False, 0)):
+        checks.clear()
+        monkeypatch.setattr(lifecycle, "expect_movement", lambda: None)
+        monkeypatch.setattr(lifecycle, "_busy_until", time.monotonic() + (60 if busy else -1))
+        with pytest.raises(asyncio.CancelledError):
+            await lifecycle.run_simulator()
+        assert len(checks) == expected
 
 
 async def test_cancel_window(shopper):

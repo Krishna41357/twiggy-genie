@@ -22,7 +22,13 @@ from app.errors import TwiggyError
 from app.models import Cart, Confirmation, Order, OrderEvent, OrderItem, User, utcnow
 from app.schemas import CartLine, OrderEventOut, OrderOut, Preview
 from app.services.cart import cart_out, cart_total, check_cart, load_cart
-from app.services.lifecycle import CANCELLABLE, advance, cancel_seconds_left, move_to
+from app.services.lifecycle import (
+    CANCELLABLE,
+    advance,
+    cancel_seconds_left,
+    expect_movement,
+    move_to,
+)
 
 
 def cart_fingerprint(user: User, cart: Cart) -> str:
@@ -152,6 +158,7 @@ async def place_order(
     cart.items.clear()
     cart.restaurant_id = None
     await session.flush()
+    expect_movement()
     await session.refresh(order, ["restaurant"])
     return order_out(order)
 

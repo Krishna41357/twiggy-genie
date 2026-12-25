@@ -1,3 +1,5 @@
+import uuid
+
 import jwt
 import pytest
 
@@ -72,3 +74,14 @@ async def test_bad_tokens_are_rejected(http, path):
         send = http.post if path == "/mcp" else http.get
         response = await send(path, headers=headers)
         assert response.status_code == 401, headers
+
+
+async def test_login_is_limited_per_account(http, monkeypatch):
+    monkeypatch.setattr(get_settings(), "auth_requests_per_minute", 5)
+    email = f"{uuid.uuid4().hex}@example.com"
+    codes = []
+    for i in range(6):  # a new address each time doesn't help
+        headers = {"X-Forwarded-For": f"10.0.0.{i}"}
+        body = {"email": email, "password": "wrong password"}
+        codes.append((await http.post("/api/auth/login", json=body, headers=headers)).status_code)
+    assert codes[-1] == 429
