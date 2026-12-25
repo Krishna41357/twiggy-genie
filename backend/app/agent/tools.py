@@ -5,6 +5,7 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any
 
 import httpx2
@@ -12,9 +13,36 @@ from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 
 from app.config import get_settings
+from app.schemas import OrderOut
 
 # Genie never offers these to the model. graph.py calls them itself, after the user's yes.
 CODE_ONLY = {"place_order"}
+
+
+class HiddenBecause(StrEnum):
+    """Why a tool isn't offered right now."""
+
+    EMPTY_CART = "EMPTY_CART"
+    NO_ORDERS = "NO_ORDERS"
+    NOTHING_TO_CANCEL = "NOTHING_TO_CANCEL"
+
+
+def hidden_tools(cart: dict[str, Any], history: list[OrderOut]) -> dict[str, HiddenBecause]:
+    """Least privilege: tools that can't do anything useful for this user at this moment.
+
+    Decided from facts, not from the user's words, so no wording can bring a tool back. preview_order
+    stays: the model often adds a dish and previews it in one step.
+    """
+    hidden = {}
+    if not cart.get("items"):
+        hidden["update_cart_item"] = HiddenBecause.EMPTY_CART
+    if not history:
+        hidden["track_order"] = HiddenBecause.NO_ORDERS
+        hidden["cancel_order"] = HiddenBecause.NO_ORDERS
+    elif not any(order.can_cancel for order in history):
+        hidden["cancel_order"] = HiddenBecause.NOTHING_TO_CANCEL
+    return hidden
+
 
 # Left out of what the model reads: it doesn't need them, and descriptions are third-party text.
 HIDDEN_KEYS = {"description", "description_filtered", "open_hours", "price_band", "city"}

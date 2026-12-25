@@ -72,6 +72,10 @@ def situation(
         )
     if history:
         lines.append('If they want "the usual", use the past orders.')
+        if not any(order.can_cancel for order in history):
+            lines.append("None of these can be cancelled any more.")
+    else:
+        lines.append("No orders yet, so there is nothing to track or cancel.")
     return "\n".join(lines)
 
 

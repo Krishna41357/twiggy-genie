@@ -39,7 +39,7 @@ from app.agent.prompt import (
     situation,
 )
 from app.agent.replies import Reply, read_reply
-from app.agent.tools import ToolOutcome, TwiggyTools
+from app.agent.tools import ToolOutcome, TwiggyTools, hidden_tools
 from app.enums import ErrorCode
 from app.schemas import OrderOut, ProfileOut
 
@@ -265,7 +265,8 @@ async def think(state: GenieState, runtime: Run) -> Command[Literal["act", "__en
         f"{SYSTEM}\n\n{situation(context.profile, cart, context.history, state.get('chat_limit'))}"
     )
 
-    definitions = list(context.tools.definitions)
+    hidden = hidden_tools(cart, context.history)
+    definitions = [d for d in context.tools.definitions if d["function"]["name"] not in hidden]
     if state.get("asked"):
         system += "\nYou just asked a question. Don't ask another. Pick a good default and say so."
     else:
@@ -310,6 +311,7 @@ async def think(state: GenieState, runtime: Run) -> Command[Literal["act", "__en
 async def act(state: GenieState, runtime: Run) -> Command[Literal["think", "__end__"]]:
     calls = state["messages"][-1].tool_calls
     allowed = {d["function"]["name"] for d in runtime.context.tools.definitions}
+    hidden = hidden_tools(state["cart"], runtime.context.history)  # the same answer as in think
     results: list[AnyMessage] = []
     preview = None
     to_cancel = None
@@ -336,10 +338,11 @@ async def act(state: GenieState, runtime: Run) -> Command[Literal["think", "__en
             if searches > MAX_SEARCHES:
                 results.append(not_run(call, SEARCHED_ENOUGH))
                 continue
-        if call["name"] not in allowed:
+        if call["name"] not in allowed or call["name"] in hidden:
+            why = hidden.get(call["name"], "No such tool.")
             results.append(
                 ToolMessage(
-                    json.dumps({"error": {"code": "NOT_ALLOWED", "message": "No such tool."}}),
+                    json.dumps({"error": {"code": "NOT_ALLOWED", "message": why}}),
                     tool_call_id=call["id"],
                     name=call["name"],
                 )

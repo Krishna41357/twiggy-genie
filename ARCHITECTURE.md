@@ -121,6 +121,14 @@ is a plain yes. `replies.py` decides that in code: every word must be on a short
 do" passes and "yes but make it two" is treated as an edit. Any other message drops the waiting
 preview, so a later "yes" can't approve an old cart.
 
+**Only tools that can help are offered** (`hidden_tools` in `tools.py`). Before each model call, code
+hides `update_cart_item` while the cart is empty, `track_order` while there are no orders, and
+`cancel_order` while nothing can be cancelled. A hidden tool that is called anyway gets `NOT_ALLOWED`
+with the reason, and nothing reaches the server. Facts decide this, not the user's words and not
+another model, so a clever prompt can't bring a tool back and no message waits for a routing call.
+It narrows what a confused model can try; the server's own checks remain the real guard. It looks at
+the last three orders, so an older order can still be cancelled from its button, but not by asking.
+
 **Cancelling waits for a yes too.** It can't be undone, so when the model requests `cancel_order`,
 code looks the order up and asks "Cancel this order?" instead. Only the `cancel` node carries it out.
 This checkpoint is Genie's: on `/mcp`, `cancel_order` is a single call, as the brief defines it.
