@@ -574,6 +574,7 @@ async def test_order_tracking_stream(chat, http, monkeypatch):
         ("हाँ?", Reply.OTHER),
         ("नहीं", Reply.NO),
         ("मत करो", Reply.NO),
+        ("करो ना", Reply.OTHER),  # "do it, please", not a no
     ],
 )
 def test_read_reply(text, expected):
