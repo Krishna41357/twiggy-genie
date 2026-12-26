@@ -5,7 +5,7 @@ from typing import Annotated, Self
 
 from pydantic import BaseModel, BeforeValidator, EmailStr, Field, field_validator, model_validator
 
-from app.enums import Allergen, City, Cuisine, Diet, GroupStatus, OrderStatus, VegType
+from app.enums import Allergen, City, Cuisine, Diet, DishLabel, GroupStatus, OrderStatus, VegType
 from app.geo import CITY_CENTRES, parse_city
 
 # ---------- Profile ----------
@@ -247,6 +247,26 @@ class UsualOut(BaseModel):
     total: int
     times_ordered: int = Field(description="Orders with exactly these dishes and quantities")
     problem: str | None = Field(None, description="Why it can't be ordered now, if it can't")
+
+
+class SuggestedDish(BaseModel):
+    dish_id: str
+    name: str
+    restaurant_name: str
+    price: int
+    rating: float
+    eta_minutes: int
+    suits: list[DishLabel] = Field(description="Empty if it is only a well-rated safe dish")
+
+
+class SuggestionsOut(BaseModel):
+    """Dishes for this moment, all safe for this user, open and within budget."""
+
+    city: City
+    part_of_day: DishLabel
+    weather: DishLabel | None = Field(description="Null if the weather is mild or unknown")
+    feels_like: int | None = Field(description="°C. Null if the weather is unknown")
+    dishes: list[SuggestedDish]
 
 
 # ---------- Group orders ----------

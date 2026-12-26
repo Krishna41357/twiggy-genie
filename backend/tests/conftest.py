@@ -8,6 +8,7 @@ os.environ["DATABASE_URL"] = os.environ.get(
     "TEST_DATABASE_URL", "postgresql://twiggy:twiggy@localhost:5432/twiggy_test"
 )
 os.environ["SIM_BACKGROUND"] = "false"  # tests move the clock themselves
+os.environ["WEATHER_URL"] = ""  # tests never call the real service
 os.environ["EVAL_TOKENS_PER_MINUTE"] = "100000"
 os.environ["AUTH_REQUESTS_PER_MINUTE"] = "100000"
 

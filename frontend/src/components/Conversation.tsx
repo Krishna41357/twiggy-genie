@@ -5,15 +5,10 @@ import Markdown from "react-markdown";
 import { api, rupees } from "../api";
 import type { Card, Item, Preview, Usual } from "../types";
 import { AddedBy } from "./AddedBy";
+import { Suggestions } from "./Suggestions";
 import { Trace } from "./Trace";
 import { useVoice } from "./useVoice";
 import { Microphone, VoiceOverlay } from "./VoiceOverlay";
-
-const IDEAS = [
-  "Something spicy under ₹300 in 30 minutes",
-  "A light lunch for two",
-  "Kuch meetha chahiye, under ₹150",
-];
 
 interface Props {
   items: Item[];
@@ -66,17 +61,7 @@ export function Conversation({ items, busy, send }: Props) {
             <div className="py-10">
               <h1 className="text-4xl font-bold">What would you like to eat?</h1>
               <Usuals send={send} />
-              <div className="mt-5 flex flex-col items-start gap-2">
-                {IDEAS.map((idea) => (
-                  <button
-                    key={idea}
-                    className="rounded-2xl rounded-br-sm bg-white px-4 py-2 text-left hover:bg-turmeric"
-                    onClick={() => send(idea)}
-                  >
-                    {idea}
-                  </button>
-                ))}
-              </div>
+              <Suggestions send={send} />
             </div>
           )}
           {items.map((item, index) => (

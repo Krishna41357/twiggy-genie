@@ -72,6 +72,19 @@ class GroupStatus(StrEnum):
     CANCELLED = "CANCELLED"
 
 
+class DishLabel(StrEnum):
+    """When a dish suits: a part of the day or a kind of weather. Used by data/dish_labels.json."""
+
+    BREAKFAST = "breakfast"
+    LUNCH = "lunch"
+    SNACKS = "snacks"
+    DINNER = "dinner"
+    LATE_NIGHT = "late_night"
+    RAINY = "rainy"
+    HOT = "hot"
+    COLD = "cold"
+
+
 class ErrorCode(StrEnum):
     """Every refusal the server can give. Agents and evals branch on these, not on prose."""
 

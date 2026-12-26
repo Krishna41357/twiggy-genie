@@ -132,3 +132,20 @@ export interface GroupView {
   dishes: GroupDish[];
   warning: string | null;
 }
+
+export type DishLabel = "breakfast" | "lunch" | "snacks" | "dinner" | "late_night" | "rainy" | "hot" | "cold";
+
+export interface Suggestions {
+  city: string;
+  weather: "rainy" | "hot" | "cold" | null;
+  feels_like: number | null; // null when the weather is unknown
+  dishes: {
+    dish_id: string;
+    name: string;
+    restaurant_name: string;
+    price: number;
+    rating: number;
+    eta_minutes: number;
+    suits: DishLabel[]; // empty means it is only a well-rated safe dish
+  }[];
+}

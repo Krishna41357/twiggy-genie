@@ -15,6 +15,8 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
     onSuccess: (profile) => {
       queryClient.setQueryData(["profile"], profile);
       queryClient.invalidateQueries({ queryKey: ["cart"] });
+      queryClient.invalidateQueries({ queryKey: ["usuals"] });
+      queryClient.invalidateQueries({ queryKey: ["suggestions"] });
       onClose();
     },
   });
