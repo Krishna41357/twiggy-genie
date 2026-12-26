@@ -11,6 +11,9 @@ const STAGES: [OrderStatus, string][] = [
   ["DELIVERED", "Delivered"],
 ];
 
+const FINISHED: OrderStatus[] = ["DELIVERED", "CANCELLED"];
+const SILENCE_MS = 20_000; // the server sends something every 8 seconds
+
 interface Props {
   orderId: string;
   busy: boolean; // Genie is still answering
@@ -22,21 +25,34 @@ export function Tracker({ orderId, busy, onCancel }: Props) {
   const [order, setOrder] = useState<Order>();
 
   useEffect(() => {
-    const controller = new AbortController();
+    let stopped = false;
+    let connection = new AbortController();
     async function follow() {
-      while (!controller.signal.aborted) {
+      let finished = false;
+      while (!stopped && !finished) {
+        connection = new AbortController();
+        const { signal } = connection;
+        const giveUp = () => connection.abort();
+        let timer = setTimeout(giveUp, SILENCE_MS);
         try {
-          for await (const event of stream<{ order: Order }>(`/orders/${orderId}/events`, { signal: controller.signal })) {
+          for await (const event of stream<{ order: Order }>(`/orders/${orderId}/events`, { signal })) {
+            clearTimeout(timer);
+            timer = setTimeout(giveUp, SILENCE_MS);
             setOrder(event.order);
+            finished = FINISHED.includes(event.order.status);
           }
-          return; // the server ends the stream when the order is finished
         } catch {
-          await new Promise((resolve) => setTimeout(resolve, 3000));
+          // Dropped or silent. Connect again below.
         }
+        clearTimeout(timer);
+        if (!stopped && !finished) await new Promise((resolve) => setTimeout(resolve, 3000));
       }
     }
     follow();
-    return () => controller.abort();
+    return () => {
+      stopped = true;
+      connection.abort();
+    };
   }, [orderId]);
 
   if (!order) return null;

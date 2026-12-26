@@ -590,6 +590,23 @@ async def test_past_orders_are_in_the_prompt(chat):
     assert "1 x Mysore Masala Dosa [D0001] from Chaat Hub 1" in c.model.prompts[0][0].content
 
 
+async def test_tracking_repeats_itself_so_a_dead_connection_shows(chat, http, monkeypatch):
+    monkeypatch.setattr("app.api.chat.HEARTBEAT_SECONDS", 1)
+    c = await chat()
+    await c.say("a dosa", [ADD, PREVIEW])
+    await c.say("yes")
+    order_id = (await c.orders())[0]["order_id"]
+    seen = []
+    url = f"/api/orders/{order_id}/events"
+    async with http.stream("GET", url, headers=c.user.headers) as response:
+        async for line in response.aiter_lines():
+            if line:
+                seen.append(json.loads(line[6:])["order"]["status"])
+            if len(seen) == 2:
+                break
+    assert seen == ["PLACED", "PLACED"]
+
+
 async def test_order_tracking_stream(chat, http, monkeypatch):
     c = await chat()
     await c.say("a dosa", [ADD, PREVIEW])
