@@ -33,6 +33,8 @@ class ToolOutcome:
 
 def _compact(value: Any) -> Any:
     if isinstance(value, dict):
+        if value.get("added_by"):  # a friend typed the name, so the model gets only the fact
+            value = value | {"added_by": "a friend"}
         return {k: _compact(v) for k, v in value.items() if v is not None and k not in HIDDEN_KEYS}
     if isinstance(value, list):
         return [_compact(v) for v in value]

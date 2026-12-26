@@ -4,6 +4,7 @@ import Markdown from "react-markdown";
 
 import { api, rupees } from "../api";
 import type { Card, Item, Preview, Usual } from "../types";
+import { AddedBy } from "./AddedBy";
 import { Trace } from "./Trace";
 import { useVoice } from "./useVoice";
 import { Microphone, VoiceOverlay } from "./VoiceOverlay";
@@ -237,9 +238,10 @@ function PreviewCard({ preview, active, send, edit }: { preview: Preview } & Omi
       <h2 className="text-xl font-bold">Order from {cart.restaurant_name}?</h2>
       <ul className="mt-2">
         {cart.items.map((line) => (
-          <li key={line.dish_id} className="flex justify-between gap-4">
+          <li key={`${line.dish_id} ${line.added_by ?? ""}`} className="flex justify-between gap-4">
             <span>
-              {line.quantity} × {line.name}
+              {line.quantity} × {line.name}{" "}
+              {cart.items.some((i) => i.added_by) && <AddedBy name={line.added_by} />}
             </span>
             <span className="tabular-nums">{rupees(line.line_total)}</span>
           </li>

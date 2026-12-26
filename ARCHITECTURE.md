@@ -32,7 +32,7 @@ Paths are under `backend/app/` unless they say otherwise.
 | Guardrails | `guardrails/rules.py`, `guardrails/injection.py` | Pure functions: diet, allergens, opening state, text filter |
 | Orders | `services/orders.py` | Preview, confirmation ids, place, track, cancel |
 | Your usual | `services/usuals.py` | Finds the most repeated meal per restaurant and checks it against today's menu |
-| Group orders | `services/groups.py`, `api/groups.py` | Shared link, friends' dishes, merge into the host's cart |
+| Group orders | `services/groups.py`, `api/groups.py` | Shared link and friends' dishes |
 | Simulator | `services/lifecycle.py` | State machine and the clock that drives it |
 | MCP server | `mcp_server.py` | Typed adapter. No business logic |
 | Genie | `agent/`, `api/chat.py` | LangGraph agent and its streaming endpoint |
@@ -213,20 +213,24 @@ can't skip a guardrail or the yes. Other MCP clients don't get this yet: the `/m
    random id is the secret in the link. It lasts 3 hours and covers that one restaurant.
 2. A friend opens the link, and gives a name, diet and allergies. They get a random key; only its hash is
    stored. The key can edit that friend's dishes and nothing else.
-3. Friends' dishes wait in `group_items`, apart from the host's cart.
-4. The host presses "Add to my cart". In one transaction the group closes and every dish goes through
-   `add_to_cart`. If one is refused, nothing changes.
-5. The host orders as usual, with a preview and a yes. An earlier preview no longer matches the cart hash.
+3. `carts.group_id` points at the group, so friends' dishes are part of the host's cart at once. Each
+   line carries `added_by`, which the bill, preview and order show as a label.
+4. The host orders as usual, with a preview and a yes. Placing the order closes the group.
+
+**Everyone eats their own dishes, so each dish is checked against the person who added it.** A friend who
+picks something unsafe is told "This isn't suited to you, so you can't order it", with the reason. Others
+can still add it. The host's own dishes follow the host's profile, exactly as without a group.
 
 | Risk | Answer |
 | --- | --- |
-| A friend's allergy or diet | Each dish is checked against that friend when they add it |
-| The host's allergy or diet | Checked too, because it becomes the host's order. The friend isn't told the reason |
-| A friend spends the host's money | Only the host's login can close the group or place the order |
-| A friend's name used for prompt injection | Names never reach the model. The preview warning only counts items |
-| A dish added while the group closes | Both lock the group row, so one waits for the other |
+| A friend's dish the host can't eat | Allowed, and the host's preview warns about it, with the reason |
+| A friend spends the host's money | Only the host's login can order. Friends' dishes count towards the budget warning and the second yes above ₹2,000, and the host can remove any of them |
+| The host says yes, then a friend adds a dish | The cart hash includes friends' dishes, so the old yes is refused and Genie previews again |
+| Both happen at the same moment | Every change locks the host's cart row, so one waits for the other |
+| A friend's name used for prompt injection | Genie's model reads "a friend" instead. Other MCP clients get the name, up to 20 characters, marked as data |
 
-**The cost of checking the host too:** friends of a vegetarian host can't add meat.
+**Not covered:** sharing. If friends swap food at the table, nobody has checked the dish against the person
+who tastes it.
 
 ## Evals
 

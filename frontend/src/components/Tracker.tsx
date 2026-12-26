@@ -45,7 +45,7 @@ export function Tracker({ orderId, busy, onCancel }: Props) {
     <section className="rounded-xl bg-white p-5" aria-label="Your order">
       <h2 className="text-xl font-bold">Order from {order.restaurant_name}</h2>
       <p className="text-soft">
-        {order.items.map((i) => `${i.quantity} × ${i.name}`).join(", ")} for {rupees(order.total)}
+        {order.items.map((i) => `${i.quantity} × ${i.name}${i.added_by ? ` (${i.added_by})` : ""}`).join(", ")} for {rupees(order.total)}
       </p>
       {order.status === "CANCELLED" ? (
         <p className="mt-3 font-semibold text-chilli">Cancelled</p>

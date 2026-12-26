@@ -17,11 +17,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.enums import ErrorCode, OrderStatus
+from app.enums import ErrorCode, GroupStatus, OrderStatus
 from app.errors import TwiggyError
+from app.guardrails.rules import dish_violations
 from app.models import Cart, Confirmation, Order, OrderEvent, OrderItem, User, utcnow
 from app.schemas import CartLine, OrderEventOut, OrderOut, Preview
-from app.services import groups
 from app.services.cart import cart_out, cart_total, check_cart, load_cart
 from app.services.lifecycle import (
     CANCELLABLE,
@@ -38,7 +38,9 @@ def cart_fingerprint(user: User, cart: Cart) -> str:
         "user": user.id,
         "restaurant": cart.restaurant_id,
         "address": [user.profile.address, user.profile.lat, user.profile.lng],
-        "items": sorted([i.dish_id, i.quantity, i.dish.price] for i in cart.items),
+        "items": sorted(
+            [i.dish.id, i.quantity, i.dish.price, i.added_by or ""] for i in cart.lines
+        ),
     }
     return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
 
@@ -71,11 +73,11 @@ async def preview_order(session: AsyncSession, user: User) -> Preview:
             f"The menu data has no labels for {', '.join(profile.other_allergens)}, so Twiggy "
             "can't promise these dishes are free of it."
         )
-    if waiting := await groups.dishes_waiting(session, user):
-        warnings.append(
-            f"Friends added {waiting} to your group order that isn't in this cart yet. To include "
-            "it, close the group on your bill first."
-        )
+    for line in cart.lines:  # a friend's dish is the friend's choice, but the user should know
+        if line.member and (reasons := dish_violations(profile, line.dish)):
+            warnings.append(
+                f"A friend's dish isn't suited to you: {'; '.join(v.reason for v in reasons)}."
+            )
     return Preview(
         confirmation_id=confirmation.id,
         expires_at=confirmation.expires_at,
@@ -155,6 +157,7 @@ async def place_order(
                 name=line.name,
                 unit_price=line.unit_price,
                 quantity=line.quantity,
+                added_by=line.added_by or "",
             )
             for line in snapshot.items
         ],
@@ -163,6 +166,9 @@ async def place_order(
     session.add(order)
     cart.items.clear()
     cart.restaurant_id = None
+    if cart.group:
+        cart.group.status = GroupStatus.CLOSED
+        cart.group = None
     await session.flush()
     expect_movement()
     await session.refresh(order, ["restaurant"])
@@ -224,6 +230,7 @@ def order_out(order: Order) -> OrderOut:
                 quantity=i.quantity,
                 unit_price=i.unit_price,
                 line_total=i.unit_price * i.quantity,
+                added_by=i.added_by or None,
             )
             for i in order.items
         ],

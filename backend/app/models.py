@@ -1,6 +1,7 @@
 """Database schema. Every user-owned table carries `user_id`; services always filter on it."""
 
 import secrets
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
@@ -128,11 +129,35 @@ class Cart(Base):
         ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
     )
     restaurant_id: Mapped[str | None] = mapped_column(ForeignKey("restaurants.id"))
+    # While set, the friends' dishes in this group are part of the cart.
+    group_id: Mapped[str | None] = mapped_column(
+        ForeignKey("group_orders.id", ondelete="SET NULL"), index=True
+    )
 
     restaurant: Mapped[Restaurant | None] = relationship()
+    group: Mapped["GroupOrder | None"] = relationship()
+    # Only what the user added; `lines` has everything that would be ordered.
     items: Mapped[list["CartItem"]] = relationship(
         cascade="all, delete-orphan", order_by="CartItem.dish_id"
     )
+
+    @property
+    def lines(self) -> list["CartEntry"]:
+        friends = self.group.members if self.group else []
+        return [CartEntry(i.dish, i.quantity) for i in self.items] + [
+            CartEntry(i.dish, i.quantity, member) for member in friends for i in member.items
+        ]
+
+
+@dataclass(frozen=True)
+class CartEntry:
+    dish: "Dish"
+    quantity: int
+    member: "GroupMember | None" = None  # the friend who added it; None is the user
+
+    @property
+    def added_by(self) -> str | None:
+        return self.member.name if self.member else None
 
 
 class CartItem(Base):
@@ -182,7 +207,9 @@ class Order(Base):
     placed_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
 
     restaurant: Mapped[Restaurant] = relationship(lazy="joined", innerjoin=True)
-    items: Mapped[list["OrderItem"]] = relationship(lazy="selectin", order_by="OrderItem.dish_id")
+    items: Mapped[list["OrderItem"]] = relationship(
+        lazy="selectin", order_by="OrderItem.added_by, OrderItem.dish_id"
+    )
     events: Mapped[list["OrderEvent"]] = relationship(lazy="selectin", order_by="OrderEvent.id")
 
 
@@ -195,6 +222,10 @@ class OrderItem(Base):
         ForeignKey("orders.id", ondelete="CASCADE"), primary_key=True
     )
     dish_id: Mapped[str] = mapped_column(ForeignKey("dishes.id"), primary_key=True)
+    # The friend who added it in a group order. Empty means the user.
+    added_by: Mapped[str] = mapped_column(
+        String(20), primary_key=True, default="", server_default=""
+    )
     name: Mapped[str] = mapped_column(Text)
     unit_price: Mapped[int]
     quantity: Mapped[int]
@@ -213,7 +244,7 @@ class OrderEvent(Base):
 class GroupOrder(Base):
     """A shared list for one restaurant. The id is the secret in the link that friends open.
 
-    Friends' dishes wait here, apart from the host's cart, until the host closes the group.
+    The host's cart points here, so friends' dishes count as part of that cart straight away.
     """
 
     __tablename__ = "group_orders"
@@ -244,7 +275,7 @@ class GroupMember(Base):
         ForeignKey("group_orders.id", ondelete="CASCADE"), index=True
     )
     key_hash: Mapped[str] = mapped_column(String(64))
-    name: Mapped[str] = mapped_column(String(30))
+    name: Mapped[str] = mapped_column(String(20))  # unique within the group
     diet: Mapped[Diet] = mapped_column(pg_enum(Diet, "diet"))
     allergens: Mapped[list[Allergen]] = mapped_column(ALLERGENS, default=list)
     other_allergens: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)

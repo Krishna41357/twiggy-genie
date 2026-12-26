@@ -40,7 +40,7 @@ export function GroupPage({ id }: { id: string }) {
             {view.group.status !== "OPEN" ? (
               <p className="mt-2 text-lg">
                 {view.group.status === "CLOSED"
-                  ? "This group order is closed. The person who invited you is ordering now."
+                  ? "This group order is closed. The person who invited you is ordering."
                   : "This group order has ended."}
               </p>
             ) : view.my_name ? (
@@ -59,8 +59,13 @@ export function GroupPage({ id }: { id: string }) {
 function Join({ path, onJoined }: { path: string; onJoined: (key: string) => void }) {
   const [name, setName] = useState("");
   const [eats, setEats] = useState<{ diet: Diet; allergens: string[] }>({ diet: "veg", allergens: [] });
+  const [other, setOther] = useState("");
   const join = useMutation({
-    mutationFn: () => api<{ member_key: string }>(path, "POST", { name, ...eats }),
+    mutationFn: () => {
+      const more = other.split(",").map((allergy) => allergy.trim()).filter(Boolean);
+      const allergens = [...eats.allergens, ...more];
+      return api<{ member_key: string }>(path, "POST", { name, diet: eats.diet, allergens });
+    },
     onSuccess: (result) => onJoined(result.member_key),
   });
 
@@ -71,19 +76,29 @@ function Join({ path, onJoined }: { path: string; onJoined: (key: string) => voi
 
   return (
     <form onSubmit={submit} className="mt-4 space-y-4">
-      <p>Pick your own dishes. The person who invited you places the order. Everyone in the group sees your name and dishes.</p>
+      <p>Pick your own dishes. The person who invited you places the order. Everyone in the group sees your name and dishes, but not your allergies.</p>
       <label className="block font-semibold">
         Your name
         <input
           className="field mt-1 font-normal"
           required
-          maxLength={30}
+          maxLength={20}
           autoComplete="given-name"
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
       </label>
       <DietFields value={eats} onChange={(change) => setEats({ ...eats, ...change })} />
+      <label className="block font-semibold">
+        Other allergies
+        <input
+          className="field mt-1 font-normal"
+          maxLength={100}
+          placeholder="sesame, mustard"
+          value={other}
+          onChange={(e) => setOther(e.target.value)}
+        />
+      </label>
       {join.error && (
         <p role="alert" className="font-semibold text-chilli">
           {join.error.message}

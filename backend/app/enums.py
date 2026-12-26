@@ -68,7 +68,7 @@ class OrderStatus(StrEnum):
 
 class GroupStatus(StrEnum):
     OPEN = "OPEN"  # friends can add dishes
-    CLOSED = "CLOSED"  # the dishes moved to the host's cart
+    CLOSED = "CLOSED"  # the host stopped it or placed the order
     CANCELLED = "CANCELLED"
 
 
@@ -90,6 +90,7 @@ class ErrorCode(StrEnum):
     CANNOT_CANCEL = "CANNOT_CANCEL"
     GROUP_CLOSED = "GROUP_CLOSED"
     GROUP_FULL = "GROUP_FULL"
+    NAME_TAKEN = "NAME_TAKEN"
     NOT_FOUND = "NOT_FOUND"
     EMAIL_TAKEN = "EMAIL_TAKEN"
     BAD_CREDENTIALS = "BAD_CREDENTIALS"

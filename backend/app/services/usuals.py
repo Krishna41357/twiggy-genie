@@ -41,7 +41,10 @@ async def list_usuals(session: AsyncSession, user: User) -> list[UsualOut]:
     meals: dict[str, list[Meal]] = defaultdict(list)  # newest first
     restaurants: dict[str, Restaurant] = {}
     for order in rows:
-        meals[order.restaurant_id].append(tuple((i.dish_id, i.quantity) for i in order.items))
+        own = tuple((i.dish_id, i.quantity) for i in order.items if not i.added_by)
+        if not own:
+            continue  # only friends ate
+        meals[order.restaurant_id].append(own)
         restaurants[order.restaurant_id] = order.restaurant
     if not meals:
         return []

@@ -57,7 +57,7 @@ GROUP_WORDS = re.compile(r"\b(group|friends?|dost|doston|invite|link)\b", re.IGN
 GROUP_HELP = (
     "Group orders happen in the app, not through you. Once the cart has a dish, the user presses "
     '"Invite friends" on the bill and shares the link. Friends add their own dishes from that '
-    'restaurant. The user then presses "Add to my cart" and asks you to order. If they ask for a '
+    "restaurant, and those appear on the bill. The user then asks you to order. If they ask for a "
     "group order, explain this in one or two sentences. Never invent a link."
 )
 
@@ -79,7 +79,11 @@ def situation(
     if limit is not None:
         lines.append(f"Price limit the user gave in this chat: {_money(limit)}.")
     if cart.get("items"):
-        items = ", ".join(f"{i['quantity']} x {i['name']} [{i['dish_id']}]" for i in cart["items"])
+        items = ", ".join(
+            f"{i['quantity']} x {i['name']} [{i['dish_id']}]"
+            + (" (a friend's, leave it alone)" if i.get("added_by") else "")
+            for i in cart["items"]
+        )
         lines.append(f"Cart: {items} from {cart['restaurant_name']}, {_money(cart['total'])}.")
     else:
         lines.append("Cart: empty.")
@@ -107,7 +111,11 @@ def situation(
 
 def preview_text(preview: dict[str, Any]) -> str:
     cart = preview["cart"]
-    items = "\n".join(f"- {i['quantity']} × {i['name']}, ₹{i['line_total']}" for i in cart["items"])
+    items = "\n".join(
+        f"- {i['quantity']} × {i['name']}{' (a friend)' if i.get('added_by') else ''}, "
+        f"₹{i['line_total']}"
+        for i in cart["items"]
+    )
     warnings = "".join(f"\n{w}" for w in preview["warnings"])
     return (
         f"Your order from {cart['restaurant_name']}:\n{items}\n"

@@ -1,25 +1,41 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { api, rupees } from "../api";
 import type { Cart, Group } from "../types";
 
+interface Props {
+  hasCart: boolean;
+  busy: boolean; // Genie is answering, and may be placing the order
+}
+
 /** The host's side of a group order, under the bill. */
-export function GroupPanel({ hasCart }: { hasCart: boolean }) {
+export function GroupPanel({ hasCart, busy }: Props) {
   const queryClient = useQueryClient();
   const { data: group } = useQuery({
     queryKey: ["group"],
     queryFn: () => api<Group | null>("/group"),
     refetchInterval: (query) => (query.state.data?.status === "OPEN" ? 4000 : false),
   });
+
+  // Placing the order ends the group.
+  useEffect(() => {
+    if (!busy) queryClient.invalidateQueries({ queryKey: ["group"] });
+  }, [busy, queryClient]);
+
+  // `group` only changes identity when its content does, so this follows friends' changes.
+  useEffect(() => {
+    if (group) queryClient.invalidateQueries({ queryKey: ["cart"] });
+  }, [group, queryClient]);
+
   const show = (next: Group | null) => queryClient.setQueryData(["group"], next);
   const start = useMutation({ mutationFn: () => api<Group>("/group", "POST"), onSuccess: show });
-  const stop = useMutation({ mutationFn: () => api("/group", "DELETE"), onSuccess: () => show(null) });
-  const close = useMutation({
-    mutationFn: () => api<Cart>("/group/close", "POST"),
+  const close = useMutation({ mutationFn: () => api<Group>("/group/close", "POST"), onSuccess: show });
+  const stop = useMutation({
+    mutationFn: () => api<Cart>("/group", "DELETE"),
     onSuccess: (cart) => {
       queryClient.setQueryData(["cart"], cart);
-      queryClient.invalidateQueries({ queryKey: ["group"] });
+      show(null);
     },
   });
   const problem = start.error ?? stop.error ?? close.error;
@@ -50,7 +66,7 @@ export function GroupPanel({ hasCart }: { hasCart: boolean }) {
   const open = group.status === "OPEN";
   return (
     <section className="rounded-xl bg-white p-5" aria-label="Group order">
-      <h2 className="text-xl font-bold">{open ? `Group order from ${group.restaurant_name}` : "Who added what"}</h2>
+      <h2 className="text-xl font-bold">Group order from {group.restaurant_name}</h2>
       {open && <ShareLink group={group} />}
       <ul className="mt-3 space-y-2" aria-live="polite">
         {group.people.map((person, index) => (
@@ -60,23 +76,31 @@ export function GroupPanel({ hasCart }: { hasCart: boolean }) {
               <span className="tabular-nums">{rupees(person.total)}</span>
             </p>
             <p className="text-soft">
-              {person.items.map((item) => `${item.quantity} × ${item.name}`).join(", ") || "Still choosing"}
+              {person.items.map((item) => `${item.quantity} × ${item.name}`).join(", ") || (open ? "Still choosing" : "Nothing added")}
             </p>
           </li>
         ))}
       </ul>
       {open && group.people.length === 0 && <p className="text-soft">Nobody has joined yet.</p>}
-      <div className="mt-4 flex flex-wrap gap-2">
+      <p className="mt-3 text-soft">
+        {open
+          ? "Friends' dishes go straight onto your bill. Tell Genie \"order it\" when everyone is done."
+          : "The link is closed, so nobody can change their dishes. Tell Genie \"order it\" when you're ready."}
+      </p>
+      <div className="mt-3 flex flex-wrap gap-2">
         {open && (
-          <button className="primary" disabled={close.isPending || group.total === 0} onClick={() => close.mutate()}>
-            Add to my cart
+          <button
+            className="quiet border-[1.5px] border-leaf text-leaf"
+            disabled={close.isPending}
+            onClick={() => close.mutate()}
+          >
+            Close the link
           </button>
         )}
-        <button className="quiet" disabled={stop.isPending} onClick={() => stop.mutate()}>
-          {open ? "Stop group order" : "Done"}
+        <button className="quiet text-chilli" disabled={stop.isPending} onClick={() => stop.mutate()}>
+          Remove friends' dishes
         </button>
       </div>
-      {!open && <p className="mt-2 text-soft">These dishes were added to your cart. Tell Genie "order it" when you're ready.</p>}
       {alert}
     </section>
   );

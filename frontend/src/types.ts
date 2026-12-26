@@ -17,6 +17,7 @@ export interface CartLine {
   quantity: number;
   unit_price: number;
   line_total: number;
+  added_by?: string | null; // a friend in a group order; empty means the user
 }
 
 export interface Cart {

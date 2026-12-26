@@ -31,13 +31,18 @@ async def start(user: CurrentUser, session: Session) -> GroupOut:
 
 
 @router.post("/group/close")
-async def close(user: CurrentUser, session: Session) -> CartOut:
+async def close(user: CurrentUser, session: Session) -> GroupOut:
     return await groups.close_group(session, user)
 
 
-@router.delete("/group", status_code=204)
-async def cancel(user: CurrentUser, session: Session) -> None:
-    await groups.cancel_group(session, user)
+@router.delete("/group")
+async def cancel(user: CurrentUser, session: Session) -> CartOut:
+    return await groups.cancel_group(session, user)
+
+
+@router.delete("/group/items/{dish_id}")
+async def remove_item(dish_id: DishId, name: str, user: CurrentUser, session: Session) -> CartOut:
+    return await groups.remove_item(session, user, name, dish_id)
 
 
 @router.get("/join/{group_id}")

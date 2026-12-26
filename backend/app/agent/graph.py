@@ -184,7 +184,12 @@ def searches_this_turn(messages: list[AnyMessage]) -> int:
 def limited_items(cart: dict[str, Any], state: GenieState) -> list[dict[str, Any]]:
     """The lines a chat limit is about: what was added since, or everything if nothing was."""
     before = state.get("before_limit") or []
-    return [i for i in cart["items"] if i["dish_id"] not in before] or cart["items"]
+    everyone = state.get("whole_order")
+    return [
+        i
+        for i in cart["items"]
+        if i["dish_id"] not in before and (everyone or not i.get("added_by"))
+    ] or cart["items"]
 
 
 def limit_may_be_old(state: GenieState) -> bool:

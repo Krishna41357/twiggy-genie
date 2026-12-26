@@ -1,13 +1,12 @@
 """Group orders: friends add dishes from a shared link, and only the host can order.
 
-A dish must be safe for the friend who picks it and for the host whose order it becomes. Closing
-the group moves the dishes through the normal `add_to_cart`, so an order still needs the host's
-preview and yes, with every guardrail.
+Everyone eats their own dishes, so each dish is checked against the person who adds it. Friends'
+dishes are part of the host's cart at once, and ordering still needs the host's preview and yes. The
+host's cart row is the lock for every change, so a dish can't slip in while the order is placed.
 """
 
 import hashlib
 import secrets
-from collections import Counter
 from datetime import timedelta
 
 from sqlalchemy import select
@@ -29,7 +28,7 @@ from app.schemas import (
     JoinOut,
     split_allergens,
 )
-from app.services.cart import add_to_cart, check_restaurant, load_cart
+from app.services.cart import cart_out, check_restaurant, load_cart
 
 MAX_MEMBERS = 20
 MAX_DISHES_EACH = 10
@@ -63,7 +62,7 @@ def group_out(group: GroupOrder) -> GroupOut:
     return GroupOut(
         group_id=group.id,
         restaurant_name=group.restaurant.name,
-        status=GroupStatus.CANCELLED if expired else group.status,
+        status=GroupStatus.CLOSED if expired else group.status,
         expires_at=group.expires_at,
         people=people,
         total=sum(p.total for p in people),
@@ -73,35 +72,18 @@ def group_out(group: GroupOrder) -> GroupOut:
 # ---------- The host ----------
 
 
-async def _latest(session: AsyncSession, host: User, *, lock: bool = False) -> GroupOrder | None:
-    """The host's newest group that hasn't expired or been cancelled."""
-    query = (
-        select(GroupOrder)
-        .where(
-            GroupOrder.host_id == host.id,
-            GroupOrder.status != GroupStatus.CANCELLED,
-            GroupOrder.expires_at > utcnow(),
-        )
-        .order_by(GroupOrder.created_at.desc())
-        .limit(1)
-        .execution_options(populate_existing=True)
-    )
-    if lock:
-        query = query.with_for_update(of=GroupOrder)
-    return await session.scalar(query)
-
-
 async def current_group(session: AsyncSession, host: User) -> GroupOut | None:
-    group = await _latest(session, host)
-    return group_out(group) if group else None
+    cart = await load_cart(session, host)
+    return group_out(cart.group) if cart.group else None
 
 
 async def start_group(session: AsyncSession, host: User) -> GroupOut:
-    """Share the restaurant in the host's cart. Returns the open group if there is one."""
+    """Share the restaurant in the host's cart. Returns the current group if it is still open."""
     cart = await load_cart(session, host, lock=True)  # so two clicks can't start two groups
-    group = await _latest(session, host)
-    if group and group.status is GroupStatus.OPEN:
-        return group_out(group)
+    if cart.group and _is_open(cart.group):
+        return group_out(cart.group)
+    if cart.group and any(m.items for m in cart.group.members):
+        raise TwiggyError(ErrorCode.GROUP_CLOSED, "Order or remove the last group's dishes first")
     if not cart.items:
         raise TwiggyError(ErrorCode.CART_EMPTY, "Add a dish first, so friends get that restaurant")
     check_restaurant(host, cart.restaurant)
@@ -112,70 +94,59 @@ async def start_group(session: AsyncSession, host: User) -> GroupOut:
     )
     session.add(group)
     await session.flush()
-    await session.refresh(group, ["restaurant", "members"])
-    return group_out(group)
+    cart.group_id = group.id
+    await session.flush()
+    return group_out((await load_cart(session, host)).group)
 
 
-async def cancel_group(session: AsyncSession, host: User) -> None:
-    """Stop the group, or clear a closed one off the bill. The cart is left alone."""
-    if group := await _latest(session, host, lock=True):
-        group.status = GroupStatus.CANCELLED
-
-
-async def close_group(session: AsyncSession, host: User) -> CartOut:
-    """Stop taking dishes and add them all to the host's cart, or none if any is refused."""
-    group = await _latest(session, host, lock=True)
-    if group is None or group.status is not GroupStatus.OPEN:
-        raise TwiggyError(ErrorCode.GROUP_CLOSED, "You have no open group order")
-    totals: Counter[str] = Counter()
-    for member in group.members:
-        for item in member.items:
-            totals[item.dish_id] += item.quantity
-    if not totals:
-        raise TwiggyError(ErrorCode.CART_EMPTY, "Nobody has added a dish yet")
+async def close_group(session: AsyncSession, host: User) -> GroupOut:
+    """Stop taking dishes. The ones already added stay in the cart."""
     cart = await load_cart(session, host, lock=True)
-    if cart.items and cart.restaurant_id != group.restaurant_id:
-        raise TwiggyError(
-            ErrorCode.DIFFERENT_RESTAURANT,
-            f"Your cart now has food from {cart.restaurant.name}, but this group order is for "
-            f"{group.restaurant.name}. Empty the cart first, or stop the group order.",
-        )
-    group.status = GroupStatus.CLOSED
-    for dish_id, quantity in sorted(totals.items()):
-        filled = await add_to_cart(session, host, dish_id, quantity)
-    return filled
+    if cart.group is None:
+        raise TwiggyError(ErrorCode.GROUP_CLOSED, "You have no group order")
+    cart.group.status = GroupStatus.CLOSED
+    return group_out(cart.group)
 
 
-async def dishes_waiting(session: AsyncSession, host: User) -> str | None:
-    """For the preview's warning. Counts only: friends' names are text a model might read."""
-    group = await _latest(session, host)
-    if group is None or group.status is not GroupStatus.OPEN:
-        return None
-    count = sum(item.quantity for member in group.members for item in member.items)
-    return f"{count} item{'s' if count > 1 else ''}" if count else None
+async def cancel_group(session: AsyncSession, host: User) -> CartOut:
+    """Take every friend's dish out of the cart and end the group."""
+    cart = await load_cart(session, host, lock=True)
+    if cart.group:
+        cart.group.status = GroupStatus.CANCELLED
+        cart.group = None
+        if not cart.items:
+            cart.restaurant_id = None
+        await session.flush()
+    return cart_out(host, await load_cart(session, host))
+
+
+async def remove_item(session: AsyncSession, host: User, name: str, dish_id: str) -> CartOut:
+    """The host pays, so the host can take out any friend's dish."""
+    cart = await load_cart(session, host, lock=True)
+    member = next((m for m in cart.group.members if m.name == name), None) if cart.group else None
+    line = next((i for i in member.items if i.dish_id == dish_id), None) if member else None
+    if line is None:
+        raise TwiggyError(ErrorCode.NOT_FOUND, "That dish is no longer in the cart")
+    member.items.remove(line)
+    await session.flush()
+    return cart_out(host, await load_cart(session, host))
 
 
 # ---------- Friends ----------
 
 
-async def _group(session: AsyncSession, group_id: str, *, lock: bool = False) -> GroupOrder:
-    query = (
-        select(GroupOrder)
-        .where(GroupOrder.id == group_id)
-        .execution_options(populate_existing=True)
-    )
-    if lock:
-        query = query.with_for_update(of=GroupOrder)
-    group = await session.scalar(query)
+async def _group(session: AsyncSession, group_id: str) -> GroupOrder:
+    group = await session.get(GroupOrder, group_id)
     if group is None:
         raise TwiggyError(ErrorCode.NOT_FOUND, "This group order link isn't valid")
     return group
 
 
 async def _open_group(session: AsyncSession, group_id: str) -> GroupOrder:
-    """Locked, so a dish can't slip in while the host is closing the group."""
-    group = await _group(session, group_id, lock=True)
-    if not _is_open(group):
+    """The group as it is once the host's cart is locked, if it still takes dishes."""
+    found = await _group(session, group_id)
+    group = (await load_cart(session, found.host, lock=True)).group
+    if group is None or group.id != group_id or not _is_open(group):
         raise TwiggyError(ErrorCode.GROUP_CLOSED, "This group order is closed")
     return group
 
@@ -185,13 +156,14 @@ def _member(group: GroupOrder, key: str | None) -> GroupMember | None:
     return next((m for m in group.members if secrets.compare_digest(m.key_hash, hashed)), None)
 
 
-def _blocked(group: GroupOrder, member: GroupMember, dish: Dish) -> TwiggyError | None:
-    if own := dish_violations(member, dish):
-        return TwiggyError(own[0].code, "; ".join(v.reason for v in own))
-    if host := dish_violations(group.host.profile, dish):
-        # Don't say why: the host's allergies are private.
-        return TwiggyError(host[0].code, "The person placing this order can't order this dish")
-    return None
+def _blocked(member: GroupMember, dish: Dish) -> TwiggyError | None:
+    violations = dish_violations(member, dish)
+    if not violations:
+        return None
+    reasons = "; ".join(v.reason for v in violations)
+    return TwiggyError(
+        violations[0].code, f"This isn't suited to you, so you can't order it. {reasons}."
+    )
 
 
 async def _page(session: AsyncSession, group: GroupOrder, member: GroupMember | None) -> GroupPage:
@@ -211,7 +183,7 @@ async def _page(session: AsyncSession, group: GroupOrder, member: GroupMember | 
         select(Dish).where(Dish.restaurant_id == group.restaurant_id).order_by(Dish.id)
     )
     for dish in dishes:
-        blocked = _blocked(group, member, dish)
+        blocked = _blocked(member, dish)
         page.dishes.append(
             GroupDish(
                 dish_id=dish.id,
@@ -237,6 +209,10 @@ async def join(session: AsyncSession, group_id: str, data: JoinInput) -> JoinOut
     group = await _open_group(session, group_id)
     if len(group.members) >= MAX_MEMBERS:
         raise TwiggyError(ErrorCode.GROUP_FULL, f"This group already has {MAX_MEMBERS} people")
+    if any(m.name.casefold() == data.name.casefold() for m in group.members):
+        raise TwiggyError(
+            ErrorCode.NAME_TAKEN, f"Someone called {data.name} is already here. Add an initial."
+        )
     key = secrets.token_urlsafe(24)
     known, other = split_allergens(data.allergens)
     session.add(
@@ -269,7 +245,7 @@ async def set_item(
         dish = await session.get(Dish, dish_id)
         if dish is None or dish.restaurant_id != group.restaurant_id:
             raise TwiggyError(ErrorCode.NOT_FOUND, f"{group.restaurant.name} has no such dish")
-        if blocked := _blocked(group, member, dish):
+        if blocked := _blocked(member, dish):
             raise blocked
         check_restaurant(group.host, group.restaurant)
         if quantity > MAX_QUANTITY_EACH:
