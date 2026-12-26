@@ -18,6 +18,19 @@ Order food from any AI assistant, safely. Built for India AI Open, Round 2 (AI E
 | Evals: 40 sample intents and 8 extra conversations | [Results](#results) |
 | Observability: LangSmith traces, a tool call log, and cost per message | [How](#observability) |
 
+### Further scope
+
+Ideas for what comes next. None of these are built yet.
+
+- **Task queue:** put chat requests in a queue with workers, so a rush of users waits in line instead of
+  overloading one server.
+- **Shared cache:** keep each user's usuals, and the dish suggestions for each weather and food label, in a
+  cache such as Redis. Usuals are worked out again on every request today, and weather is kept for
+  30 minutes in one server's memory.
+- **Model router:** a small classification model reads each request first and picks which LLM answers it. Simple
+  requests go to a fast, cheap model and hard ones to a stronger model. Today one model answers everything,
+  with a backup key if the first one fails.
+
 How it works, module by module: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 Weather data by [Open-Meteo.com](https://open-meteo.com/), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
