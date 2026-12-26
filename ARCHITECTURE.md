@@ -191,7 +191,7 @@ an empty cart). Code adds two limits: asking ends the turn, and `ask_user` is wi
 turn, so Genie never asks twice in a row.
 
 **Memory.** LangGraph's Postgres checkpointer saves the messages and the waiting preview for each
-conversation. The last three orders go into the prompt, which is how "my usual" works. Tool results
+conversation. The last three orders go into the prompt, along with the usuals described below. Tool results
 older than two turns are dropped from what the model reads, to save tokens.
 
 **A turn outlives its connection.** It runs in its own task, so closing the tab halfway doesn't
