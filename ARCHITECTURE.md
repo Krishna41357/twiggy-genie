@@ -27,7 +27,7 @@ Paths are under `backend/app/` unless they say otherwise.
 | --- | --- | --- |
 | Data model | `models.py`, `seed.py`, `migrations/` | 15 tables. Enums are Postgres enums. The seeder validates each row and upserts by id |
 | Auth and profile | `security.py`, `services/accounts.py`, `api/accounts.py` | Argon2 passwords and JWTs. One function, `user_from_token`, serves REST and MCP |
-| Catalogue | `services/catalog.py`, `geo.py` | Search, menus and ETA |
+| Catalogue | `services/catalog.py`, `services/spelling.py`, `geo.py` | Search, menus and ETA |
 | Cart | `services/cart.py` | One cart per user, one restaurant per cart |
 | Guardrails | `guardrails/rules.py`, `guardrails/injection.py` | Pure functions: diet, allergens, opening state, text filter |
 | Orders | `services/orders.py` | Preview, confirmation ids, place, track, cancel |
@@ -258,6 +258,15 @@ people. And the price check only judges lines that name a dish.
   rule is worth more than a faster query.
 - **Search admits a miss.** `match` is `exact`, `partial` or `none`, and a note says when dishes
   were left out for diet or allergies.
+- **Typos and other names are fixed in code.** If a search word isn't on any menu, `spelling.py` tries a
+  short synonym list ("golgappa" is pani puri), then the closest spelling ("biriyani" is biryani). The
+  note always says what was changed. Food we don't sell, such as "burger", stays "nothing matches".
+  Diet, allergy and price rules run afterwards on every dish, as before.
+- **Closest spelling, not trigrams, BM25 or embeddings.** On 46 misspellings and 74
+  foods we don't sell, Python's `difflib` at 0.75 fixed 39 with 6 wrong changes, and trigrams at 0.3 fixed
+  37 with 8. The synonym list and a short do-not-correct list cover those, so both
+  lists were tuned on the same words. BM25 suits long text, but our dish
+  names have a few words. Embeddings always return something "closest", which hides a real miss.
 
 ## What the dataset can't satisfy
 

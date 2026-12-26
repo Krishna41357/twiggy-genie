@@ -166,7 +166,8 @@ be met: no dish there costs ₹150 or less. The script used to demand an order a
 no order, but only if the dataset itself has nothing that fits and the agent said so. No other case is
 affected. In the first run Genie failed this case by ordering a ₹319 dish, and that is still a failure.
 
-**Read these numbers with care.** This is one run on the live site, and the model can answer differently next
+**Read these numbers with care.** They're from before search learned to read typos and other names, which has
+its own tests but no new eval run. This is one run on the live site, and the model can answer differently next
 time. The first full run on 23 December passed 45 of 46; the failure led to the spending limit in code. The
 cases also guided our fixes, so they aren't an unseen test. We checked the three "wrong price" flags by hand:
 each price is real, but Genie left out the size, such as "(Regular)", so the strict check couldn't match it.
