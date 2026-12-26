@@ -490,3 +490,66 @@ async def test_seafood_allergy_blocks_shellfish_and_fish(shopper):
     for name in ("Crab Masala", "Fish Fry"):
         dish = await find_dish(Dish.name.startswith(name), city="Mumbai")
         await user.refused(ErrorCode.ALLERGEN_CONFLICT, "add_to_cart", dish_id=dish.id)
+
+
+@pytest.mark.parametrize(
+    ("city", "typed", "expected"),
+    [
+        ("Hyderabad", "biriyani", "biryani"),
+        ("Hyderabad", "chiken biryani", "chicken biryani"),
+        ("Hyderabad", "idly", "idli"),
+        ("Hyderabad", "shrimp", "prawn"),
+        ("Pune", "panner", "paneer"),
+        ("Pune", "chow mein", "noodles"),
+        ("Pune", "golgappa", "pani puri"),
+    ],
+)
+async def test_search_reads_typos_and_other_names(shopper, city, typed, expected):
+    user = await shopper(city=city)
+    result = await user.call("search_restaurants", query=typed)
+    assert result["match"] == "exact"
+    assert "Read " in result["note"]
+    correct = await user.call("search_restaurants", query=expected)
+    assert result["results"] == correct["results"] != []
+
+
+async def test_search_never_swaps_in_food_nobody_asked_for(shopper):
+    user = await shopper(city="Pune")
+    # The first six aren't on any menu. Pune has no biryani, and that is what the note should say.
+    for food in ["momos", "burger", "pizza", "aloo tikki", "cheese", "fries", "biriyani"]:
+        result = await user.call("search_restaurants", query=food)
+        assert result["match"] != "exact", food
+        assert "Nothing" in result["note"]
+
+
+async def test_taste_words_in_the_query(shopper):
+    user = await shopper(city="Pune")
+
+    async def dishes(**search):
+        result = await user.call("search_restaurants", limit=20, **search)
+        return result, [d for h in result["results"] for d in h["top_dishes"]]
+
+    result, spicy = await dishes(query="something spicy")
+    assert spicy and all(d["spice_level"] >= 3 for d in spicy)
+    assert "spice level 3 or more" in result["note"]
+    _, mild = await dishes(query="paneer, not too spicy")
+    assert mild and all(d["spice_level"] <= 2 and "Paneer" in d["name"] for d in mild)
+    _, own_filter = await dishes(query="spicy", max_spice=1)
+    assert own_filter and all(d["spice_level"] <= 1 for d in own_filter)
+
+
+async def test_sweet_means_dessert_unless_it_names_a_restaurant(shopper):
+    user = await shopper(city="Bengaluru")
+    result = await user.call("search_restaurants", query="something sweet")
+    assert result["results"]
+    assert all(h["restaurant"]["cuisine"] == "Desserts" for h in result["results"])
+    result = await user.call("search_restaurants", query="Sweet Junction 91")
+    assert [h["restaurant"]["name"] for h in result["results"]] == ["Sweet Junction 91"]
+
+
+async def test_a_corrected_word_still_obeys_diet_and_allergies(shopper):
+    user = await shopper(diet="veg", allergens=["dairy"], city="Hyderabad")
+    result = await user.call("search_restaurants", query="biriyani", limit=20)
+    found = [d for h in result["results"] for d in h["top_dishes"]]
+    assert found
+    assert all(d["veg_type"] == "veg" and "dairy" not in d["allergens"] for d in found)
