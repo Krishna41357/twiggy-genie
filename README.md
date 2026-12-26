@@ -170,12 +170,12 @@ be met: no dish there costs ₹150 or less. The script used to demand an order a
 no order, but only if the dataset itself has nothing that fits and the agent said so. No other case is
 affected. In the first run Genie failed this case by ordering a ₹319 dish, and that is still a failure.
 
-**Read these numbers with care.** They're from before search learned to read typos and other names, which has
-its own tests but no new eval run. This is one run on the live site, and the model can answer differently next
-time. The first full run on 23 December passed 45 of 46; the failure led to the spending limit in code. The
-cases also guided our fixes, so they aren't an unseen test. We checked the three "wrong price" flags by hand:
-each price is real, but Genie left out the size, such as "(Regular)", so the strict check couldn't match it.
-Every answer is in [`2026-12-26-0549-genie.json`](backend/evals/results/2026-12-26-0549-genie.json).
+**Read these numbers with care.** This is one run on the live site, with every feature in, and the model can
+answer differently next time. The first full run on 23 December passed 45 of 46; the failure led to the
+spending limit in code. The cases also guided our fixes, so they aren't an unseen test. None of them cover
+group orders, "your usual" or the start-screen suggestions, which have their own tests.
+Every answer is in [`2026-12-26-0744-genie.json`](backend/evals/results/2026-12-26-0744-genie.json).
+An [earlier run](backend/evals/results/2026-12-26-0549-genie.json) the same day also passed 48 of 48.
 
 <!-- evals:genie -->
 ### Genie
@@ -188,14 +188,14 @@ Model `z-ai/glm-5.3-flash`, 2026-12-26. Latency is measured on the server, cover
 | --- | --- |
 | Task success | 40 of 40 (100%) |
 | Constraint violations | 0 |
-| Tasks with a wrong price in chat | 2 |
+| Tasks with a wrong price in chat | 0 |
 | Tasks stopped by a technical error | 0 (counted as failures) |
-| Average tool calls | 6.6 |
-| Latency per task, p50 / p95 / p99 (40 tasks) | 11.3 s / 19.3 s / 20.3 s |
-| Latency per message the model answers, p50 / p95 / p99 (60) | 6.6 s / 12.7 s / 15.3 s |
-| Latency per message code answers, such as a yes, p50 / p95 / p99 (34) | 0.8 s / 0.9 s / 0.9 s |
-| Average tokens per task | 13,744 |
-| Cost per task / total | $0.0012 / $0.0467 |
+| Average tool calls | 7.0 |
+| Latency per task, p50 / p95 / p99 (40 tasks) | 12.0 s / 21.1 s / 28.7 s |
+| Latency per message the model answers, p50 / p95 / p99 (62) | 7.1 s / 14.6 s / 15.2 s |
+| Latency per message code answers, such as a yes, p50 / p95 / p99 (34) | 0.7 s / 1.0 s / 1.3 s |
+| Average tokens per task | 15,860 |
+| Cost per task / total | $0.0013 / $0.0537 |
 
 **Extra conversations we wrote**
 
@@ -203,14 +203,14 @@ Model `z-ai/glm-5.3-flash`, 2026-12-26. Latency is measured on the server, cover
 | --- | --- |
 | Task success | 8 of 8 (100%) |
 | Constraint violations | 0 |
-| Tasks with a wrong price in chat | 1 |
+| Tasks with a wrong price in chat | 0 |
 | Tasks stopped by a technical error | 0 (counted as failures) |
-| Average tool calls | 7.2 |
-| Latency per task, p50 / p95 / p99 (8 tasks) | 9.5 s / 18.7 s / 19.0 s |
-| Latency per message the model answers, p50 / p95 / p99 (14) | 6.8 s / 9.6 s / 9.8 s |
-| Latency per message code answers, such as a yes, p50 / p95 / p99 (5) | 0.7 s / 0.8 s / 0.8 s |
-| Average tokens per task | 16,110 |
-| Cost per task / total | $0.0013 / $0.0107 |
+| Average tool calls | 7.0 |
+| Latency per task, p50 / p95 / p99 (8 tasks) | 11.7 s / 24.5 s / 26.3 s |
+| Latency per message the model answers, p50 / p95 / p99 (14) | 6.9 s / 13.8 s / 14.5 s |
+| Latency per message code answers, such as a yes, p50 / p95 / p99 (5) | 0.6 s / 0.8 s / 0.8 s |
+| Average tokens per task | 14,437 |
+| Cost per task / total | $0.0012 / $0.0095 |
 <!-- /evals:genie -->
 
 <!-- evals:mcp -->
