@@ -19,6 +19,8 @@ Order food from any AI assistant, safely. Built for India AI Open, Round 2 (AI E
 
 How it works, module by module: [ARCHITECTURE.md](ARCHITECTURE.md).
 
+Weather data by [Open-Meteo.com](https://open-meteo.com/), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 ## Run it
 
 With Docker: `docker compose up --build`, then open http://localhost:8000. The API docs are at `/docs`.

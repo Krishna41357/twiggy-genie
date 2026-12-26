@@ -48,10 +48,7 @@ export function Suggestions({ send }: { send: (text: string) => void }) {
       </h2>
       {data.feels_like !== null && (
         <p className="text-soft">
-          Feels like {data.feels_like}°C{data.weather === "rainy" && ", with rain"}.{" "}
-          <a className="underline" href="https://open-meteo.com/" target="_blank" rel="noreferrer">
-            Weather data by Open-Meteo.com
-          </a>
+          Feels like {data.feels_like}°C{data.weather === "rainy" && ", with rain"}
         </p>
       )}
       <ul className="mt-3 flex flex-col items-start gap-2">
