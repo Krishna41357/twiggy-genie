@@ -9,16 +9,18 @@ from typing import Any
 README = Path(__file__).resolve().parents[2] / "README.md"
 
 
-def _percentiles(values: list[float]) -> tuple[float, float]:
-    if len(values) < 2:
-        return values[0], values[0]
-    cuts = quantiles(values, n=100, method="inclusive")
-    return cuts[49], cuts[94]
+def _latency(seconds: list[float]) -> str:
+    cuts = quantiles(seconds, n=100, method="inclusive") if len(seconds) > 1 else seconds * 99
+    return " / ".join(f"{cuts[p - 1]:.1f} s" for p in (50, 95, 99))
 
 
 def _group(title: str, results: list[dict[str, Any]]) -> str:
     turns = [r["turns"] for r in results]
-    p50, p95 = _percentiles([sum(t["ms"] for t in ts) / 1000 for ts in turns])
+    per_task = [sum(t["ms"] for t in ts) / 1000 for ts in turns]
+    asked_model = [t["ms"] / 1000 for ts in turns for t in ts if t["output_tokens"]]
+    by_code = [
+        t["ms"] / 1000 for ts in turns for t in ts if not t["output_tokens"] and not t["error"]
+    ]
     costs = [sum(t["cost_usd"] for t in ts) for ts in turns]
     tokens = [sum(t["input_tokens"] + t["output_tokens"] for t in ts) for ts in turns]
     passed = sum(r["success"] for r in results)
@@ -31,7 +33,15 @@ def _group(title: str, results: list[dict[str, Any]]) -> str:
         ("Tasks with a wrong price in chat", str(sum(bool(r["misquotes"]) for r in results))),
         ("Tasks stopped by a technical error", f"{errors} (counted as failures)"),
         ("Average tool calls", f"{mean(sum(t['tool_calls'] for t in ts) for ts in turns):.1f}"),
-        ("Latency per task, p50 / p95", f"{p50:.1f} s / {p95:.1f} s"),
+        (f"Latency per task, p50 / p95 / p99 ({len(per_task)} tasks)", _latency(per_task)),
+        *(
+            (f"Latency per {name}, p50 / p95 / p99 ({len(values)})", _latency(values))
+            for name, values in (
+                ("message the model answers", asked_model),
+                ("message code answers, such as a yes", by_code),
+            )
+            if values
+        ),
         ("Average tokens per task", f"{mean(tokens):,.0f}"),
         ("Cost per task / total", f"${mean(costs):.4f} / ${sum(costs):.4f}"),
     ]
@@ -49,7 +59,8 @@ def markdown(run: dict[str, Any]) -> str:
     target = {"genie": "Genie", "mcp": "Bare agent on /mcp"}[run["target"]]
     header = (
         f"### {target}\n\nModel `{run['model']}`, {run['started'][:10]}. "
-        "Latency covers all turns of a task and excludes the simulated user."
+        "Latency is measured on the server, covers all turns of a task and excludes the simulated user. "
+        "With this few samples, p99 is close to the single slowest one."
     )
     samples = [r for r in run["results"] if not r["id"].startswith("x")]
     extras = [r for r in run["results"] if r["id"].startswith("x")]
