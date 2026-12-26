@@ -218,12 +218,28 @@ Model `z-ai/glm-5.3-flash`, 2026-12-26. Latency is measured on the server, cover
 Not scored. We stopped this comparison after 8 of 46 cases (5 passed) to save model credit.
 <!-- /evals:mcp -->
 
-### Tracing
+## Observability
 
-Genie can record each conversation step by step in [LangSmith](https://smith.langchain.com), including
-model calls, tool calls and timings. Set `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`, `LANGSMITH_AGENT_ID` and
-`LANGSMITH_AGENT_ENVIRONMENT`. It was on for the eval run and is off for normal use, because traces contain
-what users type. Login tokens and API keys don't appear in them. The numbers above come from the eval script.
+| Where | What it shows |
+| --- | --- |
+| [LangSmith](https://smith.langchain.com) | Each step of a Genie message: model calls with prompts, replies and tokens, tool calls, and timings |
+| `tool_calls` table in Postgres | Every MCP tool call, from Genie or any other client: user, tool, arguments, result code and milliseconds |
+| Genie's chat stream | Each tool as it runs, then a final `done` event with time, tool calls, tokens and cost |
+| Server logs | Failed chat turns and background jobs, with the full error |
+| `/health` | Whether the app is up and the menu is loaded |
+
+LangSmith needs only environment variables, because LangGraph reports to it by itself:
+
+```bash
+LANGSMITH_TRACING=true
+LANGSMITH_API_KEY=...
+LANGSMITH_AGENT_ID=twiggy-genie
+LANGSMITH_AGENT_ENVIRONMENT=production
+```
+
+We turn tracing on for eval runs, to see why a case failed or was slow. It's off for normal use, because traces
+contain what users type. We checked that login tokens and API keys don't appear in them. The p50, p95 and p99
+above come from the eval script, not LangSmith.
 
 ## Deploy
 
