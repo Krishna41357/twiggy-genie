@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Annotated, Any
@@ -21,6 +22,8 @@ from app.services import accounts, orders, usuals
 from app.services.lifecycle import FINISHED
 
 router = APIRouter(prefix="/api", tags=["genie"])
+
+HEARTBEAT_SECONDS = 8  # the app reconnects after 20 silent seconds
 
 
 class ChatInput(BaseModel):
@@ -107,16 +110,20 @@ async def transcript(
 
 @router.get("/orders/{order_id}/events", tags=["commerce"])
 async def order_events(order_id: str, user: CurrentUser, session: Session) -> StreamingResponse:
-    """Push the order each time its status changes, until it is delivered or cancelled."""
+    """Push the order each time its status changes, until it is delivered or cancelled.
+
+    It is also sent every few seconds without a change. A connection can die without either side
+    being told, for example during a deploy, so silence tells the app to reconnect.
+    """
     await orders.track_order(session, user, order_id)  # 404 before the stream starts
 
     async def events() -> AsyncIterator[dict[str, Any]]:
-        last = None
+        last, sent = None, 0.0
         while last not in FINISHED:
             async with session_scope() as own:
                 order = await orders.track_order(own, user, order_id)
-            if order.status != last:
-                last = order.status
+            if order.status != last or time.monotonic() - sent >= HEARTBEAT_SECONDS:
+                last, sent = order.status, time.monotonic()
                 yield {"type": "order", "order": order.model_dump(mode="json")}
             if last not in FINISHED:
                 await asyncio.sleep(2)
