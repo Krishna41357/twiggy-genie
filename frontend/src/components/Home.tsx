@@ -77,8 +77,8 @@ export function Home() {
           </button>
           <div className={`max-h-[55dvh] space-y-5 overflow-y-auto p-4 lg:block lg:max-h-none lg:overflow-visible lg:p-0 ${showBill ? "" : "hidden"}`}>
             <Bill placed={placed} />
-            <GroupPanel hasCart={!!cart?.items.length} busy={chat.busy} />
             {orderId && <Tracker key={orderId} orderId={orderId} busy={chat.busy} onCancel={askToCancel} />}
+            <GroupPanel hasCart={!!cart?.items.length} busy={chat.busy} />
           </div>
         </aside>
       </main>
