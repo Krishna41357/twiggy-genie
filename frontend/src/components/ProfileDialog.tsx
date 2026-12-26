@@ -16,6 +16,7 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
       queryClient.setQueryData(["profile"], profile);
       queryClient.invalidateQueries({ queryKey: ["cart"] });
       queryClient.invalidateQueries({ queryKey: ["usuals"] });
+      queryClient.invalidateQueries({ queryKey: ["open-restaurants"] });
       queryClient.invalidateQueries({ queryKey: ["suggestions"] });
       onClose();
     },

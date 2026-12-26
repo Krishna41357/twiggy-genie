@@ -68,7 +68,7 @@ export function Home() {
             aria-expanded={showBill}
             onClick={() => setShowBill(!showBill)}
           >
-            <span>{showBill ? "Hide bill and order" : "Show bill and order"}</span>
+            <span>{showBill ? "Hide bill and group order" : "Show bill and group order"}</span>
             <span className="tabular-nums">{rupees(cart?.total ?? 0)}</span>
           </button>
           <div className={`max-h-[55dvh] space-y-5 overflow-y-auto p-4 lg:block lg:max-h-none lg:overflow-visible lg:p-0 ${showBill ? "" : "hidden"}`}>

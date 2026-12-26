@@ -16,7 +16,7 @@ from app.config import get_settings
 from app.enums import ErrorCode, GroupStatus
 from app.errors import TwiggyError
 from app.guardrails.rules import dish_violations
-from app.models import Dish, GroupItem, GroupMember, GroupOrder, User, utcnow
+from app.models import Dish, GroupItem, GroupMember, GroupOrder, Restaurant, User, utcnow
 from app.schemas import (
     CartLine,
     CartOut,
@@ -39,10 +39,6 @@ def _hash(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
 
-def _is_open(group: GroupOrder) -> bool:
-    return group.status is GroupStatus.OPEN and group.expires_at > utcnow()
-
-
 def group_out(group: GroupOrder) -> GroupOut:
     people = []
     for member in group.members:
@@ -58,7 +54,7 @@ def group_out(group: GroupOrder) -> GroupOut:
         ]
         total = sum(i.line_total for i in items)
         people.append(GroupPerson(name=member.name, items=items, total=total))
-    expired = group.status is GroupStatus.OPEN and not _is_open(group)
+    expired = group.status is GroupStatus.OPEN and not group.is_open
     return GroupOut(
         group_id=group.id,
         restaurant_name=group.restaurant.name,
@@ -77,24 +73,35 @@ async def current_group(session: AsyncSession, host: User) -> GroupOut | None:
     return group_out(cart.group) if cart.group else None
 
 
-async def start_group(session: AsyncSession, host: User) -> GroupOut:
-    """Share the restaurant in the host's cart. Returns the current group if it is still open."""
+async def start_group(
+    session: AsyncSession, host: User, restaurant_id: str | None = None
+) -> GroupOut:
+    """Share the restaurant in the host's cart or, if the cart is empty, the one they picked.
+
+    Returns the current group if it is still open.
+    """
     cart = await load_cart(session, host, lock=True)  # so two clicks can't start two groups
-    if cart.group and _is_open(cart.group):
+    if cart.group and cart.group.is_open:
         return group_out(cart.group)
     if cart.group and any(m.items for m in cart.group.members):
         raise TwiggyError(ErrorCode.GROUP_CLOSED, "Order or remove the last group's dishes first")
+    restaurant = cart.restaurant
     if not cart.items:
-        raise TwiggyError(ErrorCode.CART_EMPTY, "Add a dish first, so friends get that restaurant")
-    check_restaurant(host, cart.restaurant)
+        if restaurant_id is None:
+            raise TwiggyError(ErrorCode.CART_EMPTY, "Pick a restaurant for the group order")
+        restaurant = await session.get(Restaurant, restaurant_id)
+        if restaurant is None:
+            raise TwiggyError(ErrorCode.NOT_FOUND, f"There is no restaurant {restaurant_id}")
+    check_restaurant(host, restaurant)
     group = GroupOrder(
         host_id=host.id,
-        restaurant_id=cart.restaurant_id,
+        restaurant_id=restaurant.id,
         expires_at=utcnow() + timedelta(hours=get_settings().group_order_hours),
     )
     session.add(group)
     await session.flush()
     cart.group_id = group.id
+    cart.restaurant_id = restaurant.id
     await session.flush()
     return group_out((await load_cart(session, host)).group)
 
@@ -146,7 +153,7 @@ async def _open_group(session: AsyncSession, group_id: str) -> GroupOrder:
     """The group as it is once the host's cart is locked, if it still takes dishes."""
     found = await _group(session, group_id)
     group = (await load_cart(session, found.host, lock=True)).group
-    if group is None or group.id != group_id or not _is_open(group):
+    if group is None or group.id != group_id or not group.is_open:
         raise TwiggyError(ErrorCode.GROUP_CLOSED, "This group order is closed")
     return group
 
@@ -176,7 +183,7 @@ async def _page(session: AsyncSession, group: GroupOrder, member: GroupMember | 
             f"The menu has no labels for {', '.join(member.other_allergens)}, so Twiggy can't "
             "promise these dishes are free of it."
         )
-    if not _is_open(group):
+    if not group.is_open:
         return page
     mine = {i.dish_id: i.quantity for i in member.items}
     dishes = await session.scalars(

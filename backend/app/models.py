@@ -264,6 +264,10 @@ class GroupOrder(Base):
         lazy="selectin", order_by="GroupMember.joined_at"
     )
 
+    @property
+    def is_open(self) -> bool:
+        return self.status is GroupStatus.OPEN and self.expires_at > utcnow()
+
 
 class GroupMember(Base):
     """A friend. They have no account, so their diet and allergies are kept here."""
