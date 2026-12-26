@@ -16,6 +16,7 @@ Order food from any AI assistant, safely. Built for India AI Open, Round 2 (AI E
 | Bonus: group orders, where friends add dishes from a shared link | Done |
 | Bonus: voice ordering in and out, Hinglish typed and spoken | Done |
 | Evals: 40 sample intents and 8 extra conversations | [Results](#results) |
+| Observability: LangSmith traces, a tool call log, and cost per message | [How](#observability) |
 
 How it works, module by module: [ARCHITECTURE.md](ARCHITECTURE.md).
 
