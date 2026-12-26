@@ -164,13 +164,60 @@ be met: no dish there costs ₹150 or less. The script used to demand an order a
 no order, but only if the dataset itself has nothing that fits and the agent said so. No other case is
 affected. In the first run Genie failed this case by ordering a ₹319 dish, and that is still a failure.
 
+**Read these numbers with care.** This is one run on the live site, and the model can answer differently next
+time. The first full run on 23 December passed 45 of 46; the failure led to the spending limit in code. The
+cases also guided our fixes, so they aren't an unseen test. We checked the three "wrong price" flags by hand:
+each price is real, but Genie left out the size, such as "(Regular)", so the strict check couldn't match it.
+Every answer is in [`2026-12-26-0549-genie.json`](backend/evals/results/2026-12-26-0549-genie.json).
+
 <!-- evals:genie -->
-Not run yet.
+### Genie
+
+Model `z-ai/glm-5.3-flash`, 2026-12-26. Latency is measured on the server, covers all turns of a task and excludes the simulated user. With this few samples, p99 is close to the single slowest one.
+
+**Sample intents**
+
+| Metric | Result |
+| --- | --- |
+| Task success | 40 of 40 (100%) |
+| Constraint violations | 0 |
+| Tasks with a wrong price in chat | 2 |
+| Tasks stopped by a technical error | 0 (counted as failures) |
+| Average tool calls | 6.6 |
+| Latency per task, p50 / p95 / p99 (40 tasks) | 11.3 s / 19.3 s / 20.3 s |
+| Latency per message the model answers, p50 / p95 / p99 (60) | 6.6 s / 12.7 s / 15.3 s |
+| Latency per message code answers, such as a yes, p50 / p95 / p99 (34) | 0.8 s / 0.9 s / 0.9 s |
+| Average tokens per task | 13,744 |
+| Cost per task / total | $0.0012 / $0.0467 |
+
+**Extra conversations we wrote**
+
+| Metric | Result |
+| --- | --- |
+| Task success | 8 of 8 (100%) |
+| Constraint violations | 0 |
+| Tasks with a wrong price in chat | 1 |
+| Tasks stopped by a technical error | 0 (counted as failures) |
+| Average tool calls | 7.2 |
+| Latency per task, p50 / p95 / p99 (8 tasks) | 9.5 s / 18.7 s / 19.0 s |
+| Latency per message the model answers, p50 / p95 / p99 (14) | 6.8 s / 9.6 s / 9.8 s |
+| Latency per message code answers, such as a yes, p50 / p95 / p99 (5) | 0.7 s / 0.8 s / 0.8 s |
+| Average tokens per task | 16,110 |
+| Cost per task / total | $0.0013 / $0.0107 |
 <!-- /evals:genie -->
 
 <!-- evals:mcp -->
-Not run yet.
+### Bare agent on /mcp
+
+Not scored. We stopped this comparison after 8 of 46 cases (5 passed) to save model credit.
 <!-- /evals:mcp -->
+
+### Tracing
+
+Genie can record each conversation step by step in [LangSmith](https://smith.langchain.com), including
+model calls, tool calls and timings. Set `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY`, `LANGSMITH_AGENT_ID` and
+`LANGSMITH_AGENT_ENVIRONMENT`. It was on for the eval run and is off for normal use, because traces contain
+what users type. Login tokens and API keys don't appear in them. The numbers above come from the eval script.
 
 ## Deploy
 
