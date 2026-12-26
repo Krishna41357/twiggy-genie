@@ -117,27 +117,37 @@ export function Conversation({ items, busy, send }: Props) {
   );
 }
 
-/** What this user orders most, if it can be ordered right now. */
+/** What this user orders most, or how to get there. */
 function Usuals({ send }: { send: (text: string) => void }) {
-  const { data = [] } = useQuery({ queryKey: ["usuals"], queryFn: () => api<Usual[]>("/usuals") });
+  const { data } = useQuery({ queryKey: ["usuals"], queryFn: () => api<Usual[]>("/usuals") });
+  if (!data) return null;
   const ready = data.filter((usual) => !usual.problem);
-  if (ready.length === 0) return null;
+  const known = data.filter((usual) => usual.times_ordered > 1);
+  const blocked = known.find((usual) => usual.problem);
+  let note = "";
+  if (known.length === 0) note = "Order a few more times and I'll learn your usual comfort food. It will show up here.";
+  else if (ready.length === 0 && blocked) note = `Your usual from ${blocked.restaurant_name} is ${blocked.problem}.`;
   return (
-    <ul className="mt-5 flex flex-col items-start gap-2">
-      {ready.map((usual) => (
-        <li key={usual.restaurant_id}>
-          <button
-            className="rounded-2xl rounded-br-sm border-2 border-leaf bg-white px-4 py-2 text-left hover:bg-turmeric"
-            onClick={() => send(`My usual from ${usual.restaurant_name}`)}
-          >
-            <span className="block font-bold">
-              {usual.times_ordered > 1 ? "Your usual" : "Same again"} from {usual.restaurant_name}?
-            </span>
-            {usual.items.map((item) => `${item.quantity} × ${item.name}`).join(", ")}, {rupees(usual.total)}
-          </button>
-        </li>
-      ))}
-    </ul>
+    <>
+      {ready.length > 0 && (
+        <ul className="mt-5 flex flex-col items-start gap-2">
+          {ready.map((usual) => (
+            <li key={usual.restaurant_id}>
+              <button
+                className="rounded-2xl rounded-br-sm border-2 border-leaf bg-white px-4 py-2 text-left hover:bg-turmeric"
+                onClick={() => send(`My usual from ${usual.restaurant_name}`)}
+              >
+                <span className="block font-bold">
+                  {usual.times_ordered > 1 ? "Your usual" : "Same again"} from {usual.restaurant_name}?
+                </span>
+                {usual.items.map((item) => `${item.quantity} × ${item.name}`).join(", ")}, {rupees(usual.total)}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {note && <p className="mt-4 max-w-md text-soft">{note}</p>}
+    </>
   );
 }
 
