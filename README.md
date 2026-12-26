@@ -12,11 +12,14 @@ Order food from any AI assistant, safely. Built for India AI Open, Round 2 (AI E
 | Guardrails enforced on the server | Done |
 | Genie agent and web app (`/`), with live order tracking | Done |
 | Your usual: favourites worked out from past orders | Done |
+| Suggestions for the time of day and the weather, at the start of a chat | Done |
 | Bonus: group orders, where friends add dishes from a shared link | Done |
 | Bonus: voice ordering in and out, Hinglish typed and spoken | Done |
 | Evals: 40 sample intents and 8 extra conversations | [Results](#results) |
 
 How it works, module by module: [ARCHITECTURE.md](ARCHITECTURE.md).
+
+Weather data by [Open-Meteo.com](https://open-meteo.com/), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ## Run it
 

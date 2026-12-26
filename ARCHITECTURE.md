@@ -32,6 +32,7 @@ Paths are under `backend/app/` unless they say otherwise.
 | Guardrails | `guardrails/rules.py`, `guardrails/injection.py` | Pure functions: diet, allergens, opening state, text filter |
 | Orders | `services/orders.py` | Preview, confirmation ids, place, track, cancel |
 | Your usual | `services/usuals.py` | Finds the most repeated meal per restaurant and checks it against today's menu |
+| Suggestions | `services/suggestions.py`, `services/weather.py`, `data/dish_labels.json` | Dishes that suit the time of day and the weather, for the start of a chat |
 | Group orders | `services/groups.py`, `api/groups.py` | Shared link and friends' dishes |
 | Simulator | `services/lifecycle.py` | State machine and the clock that drives it |
 | MCP server | `mcp_server.py` | Typed adapter. No business logic |
@@ -206,6 +207,25 @@ stored, so it can't go stale. Price, opening state, city, diet and allergies are
 The web app shows the usuals that can be ordered now as buttons. Genie reads all of them in its prompt,
 with the reason when one isn't available. It still adds the dishes through `add_to_cart`, so memory
 can't skip a guardrail or the yes. Other MCP clients don't get this yet: the `/mcp` tools are unchanged.
+
+## Suggestions for the time and weather
+
+A new chat opens with three dishes for the moment. They disappear with the first message, and Genie's
+prompt doesn't mention them. Tapping one sends "Order … from …", so the preview and the yes still apply.
+
+- **Labels.** The dataset doesn't say that Dal Makhani suits a cold day. `data/dish_labels.json` does: one row
+  for each of its 46 dish names, written by us, not part of the original dataset. A dish can have several
+  labels. One without any can still be suggested on its rating.
+- **Safety filters, moment only ranks.** Diet, allergies, city, opening state and the budget remove a dish. Then
+  come dishes that suit both the time and the weather, the time only, the weather only, and neither. A
+  Jain user in Delhi has one breakfast dish, so filtering by moment would leave the list nearly empty.
+  Each button says what its dish suits, or shows only its rating.
+- **Weather** comes from Open-Meteo: rain now, "feels like" 35°C or more, or 18°C or less. One request
+  covers the six city centres and is kept for 30 minutes, so no address is sent. If it fails or
+  takes over 2 seconds, suggestions use the time only, and it isn't asked again for 5 minutes.
+
+The model isn't used, so this adds no model cost and gives the same answer each time. With a large, changing
+menu, a model could propose the labels, and real orders could correct them.
 
 ## Group orders
 

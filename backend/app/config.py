@@ -52,6 +52,10 @@ class Settings(BaseSettings):
     group_order_hours: int = 3
     group_joins_per_minute: int = 30  # per client IP
 
+    # Weather for the suggestions at the start of a chat. An empty URL turns it off.
+    weather_url: str = "https://api.open-meteo.com/v1/forecast"
+    weather_timeout_seconds: float = 2
+
     # Seconds after placing at which the simulator reaches each status.
     sim_accepted_after: float = 20
     sim_preparing_after: float = 90
