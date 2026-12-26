@@ -23,6 +23,10 @@ export function Home() {
   const { data: orders = [] } = useQuery({ queryKey: ["orders"], queryFn: () => api<Order[]>("/orders") });
   const orderId = placedId ?? orders.find((order) => !FINISHED.includes(order.status))?.order_id;
 
+  // An ordered cart is emptied, so keep showing what was ordered until a new cart or group starts.
+  const order = orders.find((order) => order.order_id === orderId && order.status !== "CANCELLED");
+  const placed = cart && cart.items.length === 0 && !cart.restaurant_id ? order : undefined;
+
   function askToCancel(id: string) {
     setShowBill(false); // on a phone, so Genie's question is visible
     chat.send(`Cancel my order ${id}`);
@@ -69,12 +73,12 @@ export function Home() {
             onClick={() => setShowBill(!showBill)}
           >
             <span>{showBill ? "Hide bill and group order" : "Show bill and group order"}</span>
-            <span className="tabular-nums">{rupees(cart?.total ?? 0)}</span>
+            <span className="tabular-nums">{rupees(placed?.total ?? cart?.total ?? 0)}</span>
           </button>
           <div className={`max-h-[55dvh] space-y-5 overflow-y-auto p-4 lg:block lg:max-h-none lg:overflow-visible lg:p-0 ${showBill ? "" : "hidden"}`}>
-            <Bill />
-            <GroupPanel hasCart={!!cart?.items.length} busy={chat.busy} />
+            <Bill placed={placed} />
             {orderId && <Tracker key={orderId} orderId={orderId} busy={chat.busy} onCancel={askToCancel} />}
+            <GroupPanel hasCart={!!cart?.items.length} busy={chat.busy} />
           </div>
         </aside>
       </main>
