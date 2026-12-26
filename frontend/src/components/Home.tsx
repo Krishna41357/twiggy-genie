@@ -5,6 +5,7 @@ import { api, rupees, session } from "../api";
 import type { Order, Thread } from "../types";
 import { Bill, useCart } from "./Bill";
 import { Conversation } from "./Conversation";
+import { GroupPanel } from "./GroupPanel";
 import { ProfileDialog } from "./ProfileDialog";
 import { Tracker } from "./Tracker";
 import { useChat } from "./useChat";
@@ -72,6 +73,7 @@ export function Home() {
           </button>
           <div className={`max-h-[55dvh] space-y-5 overflow-y-auto p-4 lg:block lg:max-h-none lg:overflow-visible lg:p-0 ${showBill ? "" : "hidden"}`}>
             <Bill />
+            <GroupPanel hasCart={!!cart?.items.length} busy={chat.busy} />
             {orderId && <Tracker key={orderId} orderId={orderId} busy={chat.busy} onCancel={askToCancel} />}
           </div>
         </aside>

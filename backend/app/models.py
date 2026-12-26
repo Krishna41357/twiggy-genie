@@ -1,6 +1,7 @@
 """Database schema. Every user-owned table carries `user_id`; services always filter on it."""
 
 import secrets
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
@@ -17,7 +18,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
-from app.enums import Allergen, City, Cuisine, Diet, OrderStatus, VegType
+from app.enums import Allergen, City, Cuisine, Diet, GroupStatus, OrderStatus, VegType
 
 
 def utcnow() -> datetime:
@@ -128,11 +129,35 @@ class Cart(Base):
         ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
     )
     restaurant_id: Mapped[str | None] = mapped_column(ForeignKey("restaurants.id"))
+    # While set, the friends' dishes in this group are part of the cart.
+    group_id: Mapped[str | None] = mapped_column(
+        ForeignKey("group_orders.id", ondelete="SET NULL"), index=True
+    )
 
     restaurant: Mapped[Restaurant | None] = relationship()
+    group: Mapped["GroupOrder | None"] = relationship()
+    # Only what the user added; `lines` has everything that would be ordered.
     items: Mapped[list["CartItem"]] = relationship(
         cascade="all, delete-orphan", order_by="CartItem.dish_id"
     )
+
+    @property
+    def lines(self) -> list["CartEntry"]:
+        friends = self.group.members if self.group else []
+        return [CartEntry(i.dish, i.quantity) for i in self.items] + [
+            CartEntry(i.dish, i.quantity, member) for member in friends for i in member.items
+        ]
+
+
+@dataclass(frozen=True)
+class CartEntry:
+    dish: "Dish"
+    quantity: int
+    member: "GroupMember | None" = None  # the friend who added it; None is the user
+
+    @property
+    def added_by(self) -> str | None:
+        return self.member.name if self.member else None
 
 
 class CartItem(Base):
@@ -182,7 +207,9 @@ class Order(Base):
     placed_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
 
     restaurant: Mapped[Restaurant] = relationship(lazy="joined", innerjoin=True)
-    items: Mapped[list["OrderItem"]] = relationship(lazy="selectin", order_by="OrderItem.dish_id")
+    items: Mapped[list["OrderItem"]] = relationship(
+        lazy="selectin", order_by="OrderItem.added_by, OrderItem.dish_id"
+    )
     events: Mapped[list["OrderEvent"]] = relationship(lazy="selectin", order_by="OrderEvent.id")
 
 
@@ -195,6 +222,10 @@ class OrderItem(Base):
         ForeignKey("orders.id", ondelete="CASCADE"), primary_key=True
     )
     dish_id: Mapped[str] = mapped_column(ForeignKey("dishes.id"), primary_key=True)
+    # The friend who added it in a group order. Empty means the user.
+    added_by: Mapped[str] = mapped_column(
+        String(20), primary_key=True, default="", server_default=""
+    )
     name: Mapped[str] = mapped_column(Text)
     unit_price: Mapped[int]
     quantity: Mapped[int]
@@ -208,6 +239,64 @@ class OrderEvent(Base):
     status: Mapped[OrderStatus] = mapped_column(pg_enum(OrderStatus, "order_status"))
     note: Mapped[str | None] = mapped_column(Text)
     at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
+
+
+class GroupOrder(Base):
+    """A shared list for one restaurant. The id is the secret in the link that friends open.
+
+    The host's cart points here, so friends' dishes count as part of that cart straight away.
+    """
+
+    __tablename__ = "group_orders"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("grp"))
+    host_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    restaurant_id: Mapped[str] = mapped_column(ForeignKey("restaurants.id"))
+    status: Mapped[GroupStatus] = mapped_column(
+        pg_enum(GroupStatus, "group_status"), default=GroupStatus.OPEN
+    )
+    expires_at: Mapped[datetime] = mapped_column(Timestamp)
+    created_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
+
+    restaurant: Mapped[Restaurant] = relationship(lazy="joined", innerjoin=True)
+    host: Mapped[User] = relationship(lazy="joined", innerjoin=True)
+    members: Mapped[list["GroupMember"]] = relationship(
+        lazy="selectin", order_by="GroupMember.joined_at"
+    )
+
+
+class GroupMember(Base):
+    """A friend. They have no account, so their diet and allergies are kept here."""
+
+    __tablename__ = "group_members"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("mem"))
+    group_id: Mapped[str] = mapped_column(
+        ForeignKey("group_orders.id", ondelete="CASCADE"), index=True
+    )
+    key_hash: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(20))  # unique within the group
+    diet: Mapped[Diet] = mapped_column(pg_enum(Diet, "diet"))
+    allergens: Mapped[list[Allergen]] = mapped_column(ALLERGENS, default=list)
+    other_allergens: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    joined_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
+
+    items: Mapped[list["GroupItem"]] = relationship(
+        lazy="selectin", cascade="all, delete-orphan", order_by="GroupItem.dish_id"
+    )
+
+
+class GroupItem(Base):
+    __tablename__ = "group_items"
+    __table_args__ = (CheckConstraint("quantity > 0", name="group_quantity_positive"),)
+
+    member_id: Mapped[str] = mapped_column(
+        ForeignKey("group_members.id", ondelete="CASCADE"), primary_key=True
+    )
+    dish_id: Mapped[str] = mapped_column(ForeignKey("dishes.id"), primary_key=True)
+    quantity: Mapped[int]
+
+    dish: Mapped[Dish] = relationship(lazy="joined", innerjoin=True)
 
 
 class ChatThread(Base):

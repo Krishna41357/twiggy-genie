@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     mcp_url: str = "http://127.0.0.1:8000/mcp"
     chats_per_minute: int = 20
 
+    group_order_hours: int = 3
+    group_joins_per_minute: int = 30  # per client IP
+
     # Seconds after placing at which the simulator reaches each status.
     sim_accepted_after: float = 20
     sim_preparing_after: float = 90

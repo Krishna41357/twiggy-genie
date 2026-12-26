@@ -4,7 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 
-from app.enums import ErrorCode
+from app.enums import ErrorCode, GroupStatus
 from app.errors import TwiggyError
 from app.guardrails.rules import dish_violations
 from app.models import Cart, CartItem, Dish, Restaurant, User
@@ -22,6 +22,7 @@ async def load_cart(session: AsyncSession, user: User, *, lock: bool = False) ->
         .options(
             selectinload(Cart.restaurant),
             selectinload(Cart.items).joinedload(CartItem.dish),
+            selectinload(Cart.group),
         )
         .execution_options(populate_existing=True)
     )
@@ -56,35 +57,44 @@ def check_dish(user: User, dish: Dish) -> None:
 
 def check_cart(user: User, cart: Cart) -> None:
     """Re-check everything. The profile, the menu or the opening state may have changed."""
-    if not cart.items or cart.restaurant is None:
+    if not cart.lines or cart.restaurant is None:
         raise TwiggyError(ErrorCode.CART_EMPTY, "The cart is empty")
-    for item in cart.items:
-        check_dish(user, item.dish)
+    for line in cart.lines:
+        if line.member is None:
+            check_dish(user, line.dish)
+        elif dish_violations(line.member, line.dish):  # each friend eats their own dishes
+            raise TwiggyError(
+                ErrorCode.ALLERGEN_CONFLICT,
+                f"{line.dish.name} isn't suited to the friend who added it. Remove it first.",
+                dish_id=line.dish.id,
+            )
     check_restaurant(user, cart.restaurant)
 
 
 def cart_total(cart: Cart) -> int:
-    return sum(item.dish.price * item.quantity for item in cart.items)
+    return sum(line.dish.price * line.quantity for line in cart.lines)
 
 
 def cart_out(user: User, cart: Cart) -> CartOut:
     total = cart_total(cart)
+    lines = cart.lines
     eta = None
-    if cart.items:
-        slowest = max(item.dish.prep_minutes for item in cart.items)
+    if lines:
+        slowest = max(line.dish.prep_minutes for line in lines)
         eta = dish_eta(user.profile, cart.restaurant, slowest)
     return CartOut(
-        restaurant_id=cart.restaurant.id if cart.items else None,
-        restaurant_name=cart.restaurant.name if cart.items else None,
+        restaurant_id=cart.restaurant.id if lines else None,
+        restaurant_name=cart.restaurant.name if lines else None,
         items=[
             CartLine(
-                dish_id=item.dish_id,
-                name=item.dish.name,
-                quantity=item.quantity,
-                unit_price=item.dish.price,
-                line_total=item.dish.price * item.quantity,
+                dish_id=line.dish.id,
+                name=line.dish.name,
+                quantity=line.quantity,
+                unit_price=line.dish.price,
+                line_total=line.dish.price * line.quantity,
+                added_by=line.added_by,
             )
-            for item in cart.items
+            for line in lines
         ],
         total=total,
         eta_minutes=eta,
@@ -107,7 +117,7 @@ async def add_to_cart(
     check_restaurant(user, dish.restaurant)
 
     cart = await load_cart(session, user, lock=True)
-    if cart.items and cart.restaurant_id != dish.restaurant_id:
+    if (cart.items or cart.group) and cart.restaurant_id != dish.restaurant_id:
         if not replace_cart:
             raise TwiggyError(
                 ErrorCode.DIFFERENT_RESTAURANT,
@@ -115,6 +125,9 @@ async def add_to_cart(
                 "restaurant. Ask the user, then send replace_cart=true to start a new cart.",
             )
         cart.items.clear()
+        if cart.group:  # the friends' dishes came from the old restaurant
+            cart.group.status = GroupStatus.CANCELLED
+            cart.group = None
 
     line = next((item for item in cart.items if item.dish_id == dish.id), None)
     new_quantity = quantity + (line.quantity if line else 0)
@@ -135,10 +148,15 @@ async def update_cart_item(
     cart = await load_cart(session, user, lock=True)
     line = next((i for i in cart.items if i.dish_id == dish_id.strip().upper()), None)
     if line is None:
+        if any(entry.dish.id == dish_id.strip().upper() for entry in cart.lines):
+            raise TwiggyError(
+                ErrorCode.NOT_FOUND,
+                "A friend added that dish. They can change it, or the user can remove it on the bill.",
+            )
         raise TwiggyError(ErrorCode.NOT_FOUND, f"{dish_id} is not in the cart")
     if quantity == 0:
         cart.items.remove(line)
-        if not cart.items:
+        if not cart.items and not cart.group:
             cart.restaurant_id = None
     else:
         _check_quantity(quantity)

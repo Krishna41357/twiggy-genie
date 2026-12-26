@@ -10,6 +10,7 @@ import { StrictMode, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 
 import { session } from "./api";
+import { GroupPage } from "./components/GroupPage";
 import { Home } from "./components/Home";
 import { Welcome } from "./components/Welcome";
 
@@ -29,10 +30,13 @@ function App() {
   return token ? <Home key={token} /> : <Welcome />;
 }
 
+// Friends open a group order with ?group=<id> and need no account.
+const groupId = new URLSearchParams(location.search).get("group");
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <App />
+      {groupId ? <GroupPage id={groupId} /> : <App />}
     </QueryClientProvider>
   </StrictMode>,
 );

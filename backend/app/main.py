@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, select
 
 from app.agent.runner import open_genie
-from app.api import accounts, chat, commerce
+from app.api import accounts, chat, commerce, groups
 from app.config import get_settings
 from app.db import engine, session_scope
 from app.errors import TwiggyError
@@ -67,6 +67,7 @@ def create_app() -> FastAPI:
     app.include_router(accounts.router)
     app.include_router(commerce.router)
     app.include_router(chat.router)
+    app.include_router(groups.router)
     if WEB_APP.exists():  # built by the Dockerfile; in development Vite serves it instead
         app.mount("/assets", StaticFiles(directory=WEB_APP / "assets"))
 

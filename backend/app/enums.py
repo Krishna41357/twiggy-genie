@@ -66,6 +66,12 @@ class OrderStatus(StrEnum):
     CANCELLED = "CANCELLED"
 
 
+class GroupStatus(StrEnum):
+    OPEN = "OPEN"  # friends can add dishes
+    CLOSED = "CLOSED"  # the host stopped it or placed the order
+    CANCELLED = "CANCELLED"
+
+
 class ErrorCode(StrEnum):
     """Every refusal the server can give. Agents and evals branch on these, not on prose."""
 
@@ -82,6 +88,9 @@ class ErrorCode(StrEnum):
     CART_CHANGED = "CART_CHANGED"
     HIGH_VALUE_CONFIRMATION_REQUIRED = "HIGH_VALUE_CONFIRMATION_REQUIRED"
     CANNOT_CANCEL = "CANNOT_CANCEL"
+    GROUP_CLOSED = "GROUP_CLOSED"
+    GROUP_FULL = "GROUP_FULL"
+    NAME_TAKEN = "NAME_TAKEN"
     NOT_FOUND = "NOT_FOUND"
     EMAIL_TAKEN = "EMAIL_TAKEN"
     BAD_CREDENTIALS = "BAD_CREDENTIALS"

@@ -25,12 +25,14 @@ Paths are under `backend/app/` unless they say otherwise.
 
 | Module | Files | What it does |
 | --- | --- | --- |
-| Data model | `models.py`, `seed.py`, `migrations/` | 12 tables. Enums are Postgres enums. The seeder validates each row and upserts by id |
+| Data model | `models.py`, `seed.py`, `migrations/` | 15 tables. Enums are Postgres enums. The seeder validates each row and upserts by id |
 | Auth and profile | `security.py`, `services/accounts.py`, `api/accounts.py` | Argon2 passwords and JWTs. One function, `user_from_token`, serves REST and MCP |
 | Catalogue | `services/catalog.py`, `services/spelling.py`, `geo.py` | Search, menus and ETA |
 | Cart | `services/cart.py` | One cart per user, one restaurant per cart |
 | Guardrails | `guardrails/rules.py`, `guardrails/injection.py` | Pure functions: diet, allergens, opening state, text filter |
 | Orders | `services/orders.py` | Preview, confirmation ids, place, track, cancel |
+| Your usual | `services/usuals.py` | Finds the most repeated meal per restaurant and checks it against today's menu |
+| Group orders | `services/groups.py`, `api/groups.py` | Shared link and friends' dishes |
 | Simulator | `services/lifecycle.py` | State machine and the clock that drives it |
 | MCP server | `mcp_server.py` | Typed adapter. No business logic |
 | Genie | `agent/`, `api/chat.py` | LangGraph agent and its streaming endpoint |
@@ -189,11 +191,46 @@ an empty cart). Code adds two limits: asking ends the turn, and `ask_user` is wi
 turn, so Genie never asks twice in a row.
 
 **Memory.** LangGraph's Postgres checkpointer saves the messages and the waiting preview for each
-conversation. The last three orders go into the prompt, which is how "my usual" works. Tool results
+conversation. The last three orders go into the prompt, along with the usuals described below. Tool results
 older than two turns are dropped from what the model reads, to save tokens.
 
 **A turn outlives its connection.** It runs in its own task, so closing the tab halfway doesn't
 leave a half-saved conversation.
+
+## Your usual
+
+`list_usuals` reads the user's last 50 orders, skips cancelled ones, and picks the most repeated meal
+(same dishes, same quantities) for up to three restaurants. A tie goes to the latest. Nothing extra is
+stored, so it can't go stale. Price, opening state, city, diet and allergies are checked on every read.
+
+The web app shows the usuals that can be ordered now as buttons. Genie reads all of them in its prompt,
+with the reason when one isn't available. It still adds the dishes through `add_to_cart`, so memory
+can't skip a guardrail or the yes. Other MCP clients don't get this yet: the `/mcp` tools are unchanged.
+
+## Group orders
+
+1. The host has a dish in the cart and presses "Invite friends". That creates a `group_orders` row whose
+   random id is the secret in the link. It lasts 3 hours and covers that one restaurant.
+2. A friend opens the link, and gives a name, diet and allergies. They get a random key; only its hash is
+   stored. The key can edit that friend's dishes and nothing else.
+3. `carts.group_id` points at the group, so friends' dishes are part of the host's cart at once. Each
+   line carries `added_by`, which the bill, preview and order show as a label.
+4. The host orders as usual, with a preview and a yes. Placing the order closes the group.
+
+**Everyone eats their own dishes, so each dish is checked against the person who added it.** A friend who
+picks something unsafe is told "This isn't suited to you, so you can't order it", with the reason. Others
+can still add it. The host's own dishes follow the host's profile, exactly as without a group.
+
+| Risk | Answer |
+| --- | --- |
+| A friend's dish the host can't eat | Allowed, and the host's preview warns about it, with the reason |
+| A friend spends the host's money | Only the host's login can order. Friends' dishes count towards the budget warning and the second yes above ₹2,000, and the host can remove any of them |
+| The host says yes, then a friend adds a dish | The cart hash includes friends' dishes, so the old yes is refused and Genie previews again |
+| Both happen at the same moment | Every change locks the host's cart row, so one waits for the other |
+| A friend's name used for prompt injection | Genie's model reads "a friend" instead. Other MCP clients get the name, up to 20 characters, marked as data |
+
+**Not covered:** sharing. If friends swap food at the table, nobody has checked the dish against the person
+who tastes it.
 
 ## Evals
 

@@ -17,6 +17,7 @@ export interface CartLine {
   quantity: number;
   unit_price: number;
   line_total: number;
+  added_by?: string | null; // a friend in a group order; empty means the user
 }
 
 export interface Cart {
@@ -95,4 +96,39 @@ export interface Thread {
   id: string;
   title: string;
   created_at: string;
+}
+
+export interface Usual {
+  restaurant_id: string;
+  restaurant_name: string;
+  items: CartLine[];
+  total: number;
+  times_ordered: number;
+  problem: string | null;
+}
+
+export interface Group {
+  group_id: string;
+  restaurant_name: string;
+  status: "OPEN" | "CLOSED" | "CANCELLED";
+  people: { name: string; items: CartLine[]; total: number }[];
+  total: number;
+}
+
+export interface GroupDish {
+  dish_id: string;
+  name: string;
+  veg_type: "veg" | "egg" | "nonveg";
+  spice_level: number;
+  price: number;
+  allowed: boolean;
+  blocked_reason: string | null;
+  quantity: number;
+}
+
+export interface GroupView {
+  group: Group;
+  my_name: string | null;
+  dishes: GroupDish[];
+  warning: string | null;
 }

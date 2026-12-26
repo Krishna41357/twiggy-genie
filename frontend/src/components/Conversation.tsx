@@ -1,8 +1,10 @@
+import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 
-import { rupees } from "../api";
-import type { Card, Item, Preview } from "../types";
+import { api, rupees } from "../api";
+import type { Card, Item, Preview, Usual } from "../types";
+import { AddedBy } from "./AddedBy";
 import { Trace } from "./Trace";
 import { useVoice } from "./useVoice";
 import { Microphone, VoiceOverlay } from "./VoiceOverlay";
@@ -63,6 +65,7 @@ export function Conversation({ items, busy, send }: Props) {
           {items.length === 0 && (
             <div className="py-10">
               <h1 className="text-4xl font-bold">What would you like to eat?</h1>
+              <Usuals send={send} />
               <div className="mt-5 flex flex-col items-start gap-2">
                 {IDEAS.map((idea) => (
                   <button
@@ -126,6 +129,30 @@ export function Conversation({ items, busy, send }: Props) {
       </form>
       {voice.open && <VoiceOverlay voice={voice} send={sendSpoken} />}
     </section>
+  );
+}
+
+/** What this user orders most, if it can be ordered right now. */
+function Usuals({ send }: { send: (text: string) => void }) {
+  const { data = [] } = useQuery({ queryKey: ["usuals"], queryFn: () => api<Usual[]>("/usuals") });
+  const ready = data.filter((usual) => !usual.problem);
+  if (ready.length === 0) return null;
+  return (
+    <ul className="mt-5 flex flex-col items-start gap-2">
+      {ready.map((usual) => (
+        <li key={usual.restaurant_id}>
+          <button
+            className="rounded-2xl rounded-br-sm border-2 border-leaf bg-white px-4 py-2 text-left hover:bg-turmeric"
+            onClick={() => send(`My usual from ${usual.restaurant_name}`)}
+          >
+            <span className="block font-bold">
+              {usual.times_ordered > 1 ? "Your usual" : "Same again"} from {usual.restaurant_name}?
+            </span>
+            {usual.items.map((item) => `${item.quantity} × ${item.name}`).join(", ")}, {rupees(usual.total)}
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -211,9 +238,10 @@ function PreviewCard({ preview, active, send, edit }: { preview: Preview } & Omi
       <h2 className="text-xl font-bold">Order from {cart.restaurant_name}?</h2>
       <ul className="mt-2">
         {cart.items.map((line) => (
-          <li key={line.dish_id} className="flex justify-between gap-4">
+          <li key={`${line.dish_id} ${line.added_by ?? ""}`} className="flex justify-between gap-4">
             <span>
-              {line.quantity} × {line.name}
+              {line.quantity} × {line.name}{" "}
+              {cart.items.some((i) => i.added_by) && <AddedBy name={line.added_by} />}
             </span>
             <span className="tabular-nums">{rupees(line.line_total)}</span>
           </li>

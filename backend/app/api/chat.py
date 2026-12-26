@@ -17,7 +17,7 @@ from app.db import session_scope
 from app.enums import ErrorCode
 from app.errors import TwiggyError
 from app.models import ChatThread, User
-from app.services import accounts, orders
+from app.services import accounts, orders, usuals
 from app.services.lifecycle import FINISHED
 
 router = APIRouter(prefix="/api", tags=["genie"])
@@ -71,6 +71,7 @@ async def chat(
         text=body.message,
         profile=accounts.profile_out(user.profile),
         history=await orders.list_orders(session, user, limit=3),
+        usuals=await usuals.list_usuals(session, user),
     )
     first = {"type": "thread", "id": thread.id, "title": thread.title}
 
