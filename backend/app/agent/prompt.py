@@ -55,8 +55,8 @@ def _money(amount: int) -> str:
 # Added to the prompt only when the message mentions it, because Genie has no tool for it.
 GROUP_WORDS = re.compile(r"\b(group|friends?|dost|doston|invite|link)\b", re.IGNORECASE)
 GROUP_HELP = (
-    "Group orders happen in the app, not through you. Once the cart has a dish, the user presses "
-    '"Invite friends" on the bill and shares the link. Friends add their own dishes from that '
+    "Group orders happen in the app, not through you. The user presses "
+    '"Invite friends" under the bill, picks a restaurant if the cart is empty, and shares the link. Friends add their own dishes from that '
     "restaurant, and those appear on the bill. The user then asks you to order. If they ask for a "
     "group order, explain this in one or two sentences. Never invent a link."
 )
@@ -85,6 +85,11 @@ def situation(
             for i in cart["items"]
         )
         lines.append(f"Cart: {items} from {cart['restaurant_name']}, {_money(cart['total'])}.")
+    elif cart.get("restaurant_id"):
+        lines.append(
+            f"Cart: empty, with a group order open at {cart['restaurant_name']} "
+            f"[{cart['restaurant_id']}]. Add dishes from there unless the user names another place."
+        )
     else:
         lines.append("Cart: empty.")
     for order in history[:3]:

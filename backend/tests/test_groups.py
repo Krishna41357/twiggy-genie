@@ -280,3 +280,58 @@ async def test_genie_explains_group_orders_only_when_asked(chat):  # noqa: F811
     assert "Invite friends" in c.model.prompts[0][0].content
     await c.say("a dosa", "Sure.")
     assert "Invite friends" not in c.model.prompts[0][0].content
+
+
+async def test_invite_with_an_empty_cart(http, shopper):
+    host = await shopper(budget=50_000)
+    dish = await find_dish()
+    body = {"restaurant_id": dish.restaurant_id}
+    started = await http.post("/api/group", json=body, headers=host.headers)
+    assert started.status_code == 200, started.text
+    assert (await host.call("view_cart"))["restaurant_id"] == dish.restaurant_id
+    friend = await join(http, started.json()["group_id"])
+    await friend.put(dish.id, 2)
+    preview = await host.call("preview_order")  # the host may order only for friends
+    assert labelled(preview["cart"]) == {(dish.id, "Asha"): 2}
+    await host.call("place_order", confirmation_id=preview["confirmation_id"])
+    assert (await http.get("/api/usuals", headers=host.headers)).json() == []
+
+
+async def test_picked_restaurant_must_be_open_and_nearby(http, shopper):
+    host = await shopper()
+    shut = await find_dish(is_open=False)
+    far = await find_dish(city="Pune")
+    for restaurant_id, expected in (
+        (shut.restaurant_id, ErrorCode.RESTAURANT_CLOSED),
+        (far.restaurant_id, ErrorCode.OUT_OF_DELIVERY_AREA),
+        ("R999", ErrorCode.NOT_FOUND),
+    ):
+        body = {"restaurant_id": restaurant_id}
+        assert code(await http.post("/api/group", json=body, headers=host.headers)) == expected
+
+
+async def test_an_empty_group_only_blocks_other_restaurants_while_open(http, shopper):
+    host = await shopper()
+    dish = await find_dish()
+    elsewhere = await find_dish(Dish.restaurant_id != dish.restaurant_id)
+    body = {"restaurant_id": dish.restaurant_id}
+    await http.post("/api/group", json=body, headers=host.headers)
+    refusal = await host.refused(
+        ErrorCode.DIFFERENT_RESTAURANT, "add_to_cart", dish_id=elsewhere.id
+    )
+    assert "group order" in refusal["message"]
+    await http.post("/api/group/close", headers=host.headers)
+    cart = await host.call("add_to_cart", dish_id=elsewhere.id)
+    assert labelled(cart) == {(elsewhere.id, None): 1}
+    assert (await http.get("/api/group", headers=host.headers)).json() is None
+
+
+async def test_genie_knows_the_groups_restaurant(chat, http):  # noqa: F811
+    c = await chat()
+    dish = await find_dish()
+    body = {"restaurant_id": dish.restaurant_id}
+    await http.post("/api/group", json=body, headers=c.user.headers)
+    await c.say("a dosa", "Sure.")
+    prompt = c.model.prompts[0][0].content
+    assert "group order open at" in prompt
+    assert f"[{dish.restaurant_id}]" in prompt

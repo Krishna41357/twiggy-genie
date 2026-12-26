@@ -82,9 +82,11 @@ def cart_out(user: User, cart: Cart) -> CartOut:
     if lines:
         slowest = max(line.dish.prep_minutes for line in lines)
         eta = dish_eta(user.profile, cart.restaurant, slowest)
+    # An open group fixes the restaurant even before anyone adds a dish.
+    restaurant = cart.restaurant if lines or (cart.group and cart.group.is_open) else None
     return CartOut(
-        restaurant_id=cart.restaurant.id if lines else None,
-        restaurant_name=cart.restaurant.name if lines else None,
+        restaurant_id=restaurant.id if restaurant else None,
+        restaurant_name=restaurant.name if restaurant else None,
         items=[
             CartLine(
                 dish_id=line.dish.id,
@@ -117,17 +119,19 @@ async def add_to_cart(
     check_restaurant(user, dish.restaurant)
 
     cart = await load_cart(session, user, lock=True)
-    if (cart.items or cart.group) and cart.restaurant_id != dish.restaurant_id:
+    open_group = cart.group is not None and cart.group.is_open
+    if (cart.lines or open_group) and cart.restaurant_id != dish.restaurant_id:
         if not replace_cart:
+            holds = "has food" if cart.lines else "is shared with friends for a group order"
             raise TwiggyError(
                 ErrorCode.DIFFERENT_RESTAURANT,
-                f"The cart has food from {cart.restaurant.name}. An order comes from one "
+                f"The cart {holds} from {cart.restaurant.name}. An order comes from one "
                 "restaurant. Ask the user, then send replace_cart=true to start a new cart.",
             )
         cart.items.clear()
-        if cart.group:  # the friends' dishes came from the old restaurant
-            cart.group.status = GroupStatus.CANCELLED
-            cart.group = None
+    if cart.group and cart.restaurant_id != dish.restaurant_id:
+        cart.group.status = GroupStatus.CANCELLED  # it was for the old restaurant
+        cart.group = None
 
     line = next((item for item in cart.items if item.dish_id == dish.id), None)
     new_quantity = quantity + (line.quantity if line else 0)

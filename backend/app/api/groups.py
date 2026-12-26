@@ -20,14 +20,20 @@ class GroupQuantity(BaseModel):
     quantity: int = Field(ge=0)
 
 
+class StartGroup(BaseModel):
+    restaurant_id: str | None = Field(
+        None, pattern=r"^\w{1,10}$", description="Needed only when the cart is empty"
+    )
+
+
 @router.get("/group")
 async def current(user: CurrentUser, session: Session) -> GroupOut | None:
     return await groups.current_group(session, user)
 
 
 @router.post("/group")
-async def start(user: CurrentUser, session: Session) -> GroupOut:
-    return await groups.start_group(session, user)
+async def start(user: CurrentUser, session: Session, body: StartGroup | None = None) -> GroupOut:
+    return await groups.start_group(session, user, body.restaurant_id if body else None)
 
 
 @router.post("/group/close")

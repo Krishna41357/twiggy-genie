@@ -4,6 +4,10 @@ import { useEffect, useState } from "react";
 import { api, rupees } from "../api";
 import type { Cart, Group } from "../types";
 
+interface Search {
+  results: { restaurant: { restaurant_id: string; name: string; cuisine: string } }[];
+}
+
 interface Props {
   hasCart: boolean;
   busy: boolean; // Genie is answering, and may be placing the order
@@ -29,7 +33,17 @@ export function GroupPanel({ hasCart, busy }: Props) {
   }, [group, queryClient]);
 
   const show = (next: Group | null) => queryClient.setQueryData(["group"], next);
-  const start = useMutation({ mutationFn: () => api<Group>("/group", "POST"), onSuccess: show });
+  const [restaurantId, setRestaurantId] = useState("");
+  // With an empty cart there is no restaurant yet, so the host picks one.
+  const { data: search } = useQuery({
+    queryKey: ["open-restaurants"],
+    queryFn: () => api<Search>("/restaurants?open_only=true&limit=20"),
+    enabled: group === null && !hasCart,
+  });
+  const start = useMutation({
+    mutationFn: () => api<Group>("/group", "POST", { restaurant_id: hasCart ? null : restaurantId }),
+    onSuccess: show,
+  });
   const close = useMutation({ mutationFn: () => api<Group>("/group/close", "POST"), onSuccess: show });
   const stop = useMutation({
     mutationFn: () => api<Cart>("/group", "DELETE"),
@@ -45,19 +59,43 @@ export function GroupPanel({ hasCart, busy }: Props) {
     </p>
   );
 
-  if (!group) {
-    if (!hasCart) return null;
+  if (group === undefined) return null; // still loading
+  if (group === null) {
     return (
       <section className="rounded-xl bg-white p-5">
         <h2 className="text-xl font-bold">Ordering together?</h2>
-        <p className="text-soft">Friends can add their own dishes from this restaurant. Only you can place the order.</p>
-        <button
-          className="quiet mt-3 border-[1.5px] border-leaf text-leaf"
-          disabled={start.isPending}
-          onClick={() => start.mutate()}
+        <p className="text-soft">
+          Share a link and friends add their own dishes from {hasCart ? "this restaurant" : "one restaurant"}. Only you
+          can place the order.
+        </p>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            start.mutate();
+          }}
         >
-          Invite friends
-        </button>
+          {!hasCart && (
+            <label className="mt-3 block font-semibold">
+              Restaurant
+              <select
+                className="field mt-1 font-normal"
+                required
+                value={restaurantId}
+                onChange={(e) => setRestaurantId(e.target.value)}
+              >
+                <option value="">Pick one</option>
+                {search?.results.map(({ restaurant }) => (
+                  <option key={restaurant.restaurant_id} value={restaurant.restaurant_id}>
+                    {restaurant.name}, {restaurant.cuisine}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <button className="quiet mt-3 border-[1.5px] border-leaf text-leaf" disabled={start.isPending}>
+            Invite friends
+          </button>
+        </form>
         {alert}
       </section>
     );
@@ -98,7 +136,7 @@ export function GroupPanel({ hasCart, busy }: Props) {
           </button>
         )}
         <button className="quiet text-chilli" disabled={stop.isPending} onClick={() => stop.mutate()}>
-          Remove friends' dishes
+          {group.total > 0 ? "Remove friends' dishes" : "Stop group order"}
         </button>
       </div>
       {alert}

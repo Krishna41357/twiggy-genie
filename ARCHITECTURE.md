@@ -229,7 +229,8 @@ menu, a model could propose the labels, and real orders could correct them.
 
 ## Group orders
 
-1. The host has a dish in the cart and presses "Invite friends". That creates a `group_orders` row whose
+1. The host presses "Invite friends". The group is for the restaurant in the cart or, if the cart is empty,
+   one the host picks. That creates a `group_orders` row whose
    random id is the secret in the link. It lasts 3 hours and covers that one restaurant.
 2. A friend opens the link, and gives a name, diet and allergies. They get a random key; only its hash is
    stored. The key can edit that friend's dishes and nothing else.
