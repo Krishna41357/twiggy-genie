@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import func, select, update
@@ -428,7 +429,8 @@ async def test_simulator_only_checks_while_orders_can_move(monkeypatch):
         raise asyncio.CancelledError
 
     monkeypatch.setattr(lifecycle, "tick", count)
-    monkeypatch.setattr(lifecycle.asyncio, "sleep", one_loop)
+    # Only the simulator's own `asyncio`: the test server shares the real one.
+    monkeypatch.setattr(lifecycle, "asyncio", SimpleNamespace(sleep=one_loop))
     for busy, expected in ((True, 1), (False, 0)):
         checks.clear()
         monkeypatch.setattr(lifecycle, "expect_movement", lambda: None)
