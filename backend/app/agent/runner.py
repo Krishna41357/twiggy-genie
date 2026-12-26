@@ -18,7 +18,7 @@ from app.agent.tools import connect
 from app.config import get_settings
 from app.enums import ErrorCode
 from app.errors import TwiggyError
-from app.schemas import OrderOut, ProfileOut
+from app.schemas import OrderOut, ProfileOut, UsualOut
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +30,14 @@ class Genie:
         self._tasks: set[asyncio.Task[None]] = set()
 
     async def reply(
-        self, *, thread_id: str, token: str, text: str, profile: ProfileOut, history: list[OrderOut]
+        self,
+        *,
+        thread_id: str,
+        token: str,
+        text: str,
+        profile: ProfileOut,
+        history: list[OrderOut],
+        usuals: list[UsualOut],
     ) -> AsyncIterator[dict[str, Any]]:
         """Run one turn in its own task, so it finishes and is saved even if the app disconnects."""
         if thread_id in self._busy:
@@ -40,7 +47,9 @@ class Genie:
 
         async def work() -> None:
             try:
-                await self._turn(events.put_nowait, thread_id, token, text, profile, history)
+                await self._turn(
+                    events.put_nowait, thread_id, token, text, profile, history, usuals
+                )
             finally:
                 self._busy.discard(thread_id)
                 events.put_nowait(None)
@@ -59,6 +68,7 @@ class Genie:
         text: str,
         profile: ProfileOut,
         history: list[OrderOut],
+        usuals: list[UsualOut],
     ) -> None:
         started = time.perf_counter()
         usage = {"input_tokens": 0, "output_tokens": 0}
@@ -66,7 +76,7 @@ class Genie:
         try:
             llm = model.get_model()  # before connecting, or the client would wrap its error
             async with connect(token) as tools:
-                context = Context(llm, tools, profile, history)
+                context = Context(llm, tools, profile, history, usuals)
                 async for event in self._graph.astream(
                     {"messages": [HumanMessage(text)], "profile_budget": profile.default_budget},
                     {"configurable": {"thread_id": thread_id}, "recursion_limit": 40},

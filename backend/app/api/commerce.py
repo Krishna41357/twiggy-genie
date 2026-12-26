@@ -7,8 +7,8 @@ from pydantic import BaseModel, Field
 
 from app.api.deps import CurrentUser, Session
 from app.enums import Allergen, Cuisine, SortBy
-from app.schemas import CartOut, Menu, OrderOut, Preview, SearchResult
-from app.services import cart, catalog, orders
+from app.schemas import CartOut, Menu, OrderOut, Preview, SearchResult, UsualOut
+from app.services import cart, catalog, orders, usuals
 
 router = APIRouter(prefix="/api", tags=["commerce"])
 
@@ -105,6 +105,11 @@ async def place(body: PlaceOrder, user: CurrentUser, session: Session) -> OrderO
 @router.get("/orders")
 async def order_history(user: CurrentUser, session: Session) -> list[OrderOut]:
     return await orders.list_orders(session, user)
+
+
+@router.get("/usuals")
+async def usual_orders(user: CurrentUser, session: Session) -> list[UsualOut]:
+    return await usuals.list_usuals(session, user)
 
 
 @router.get("/orders/{order_id}")

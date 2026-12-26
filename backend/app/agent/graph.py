@@ -31,6 +31,8 @@ from langgraph.types import Command
 from app.agent.hindi import respell
 from app.agent.limits import WHOLE_ORDER, read_limit
 from app.agent.prompt import (
+    GROUP_HELP,
+    GROUP_WORDS,
     SYSTEM,
     cancel_text,
     high_value_text,
@@ -42,7 +44,7 @@ from app.agent.prompt import (
 from app.agent.replies import Reply, read_reply
 from app.agent.tools import ToolOutcome, TwiggyTools
 from app.enums import ErrorCode
-from app.schemas import OrderOut, ProfileOut
+from app.schemas import OrderOut, ProfileOut, UsualOut
 
 MAX_ROUNDS = 8  # model calls per message
 MAX_SEARCHES = 3  # per message
@@ -114,6 +116,7 @@ class Context:
     tools: TwiggyTools
     profile: ProfileOut
     history: list[OrderOut]
+    usuals: list[UsualOut]
 
 
 Run = Runtime[Context]
@@ -275,9 +278,13 @@ async def think(state: GenieState, runtime: Run) -> Command[Literal["act", "__en
         if read_limit(state["messages"][-1].text) is not None:
             in_cart = [i["dish_id"] for i in cart.get("items", [])]
             before = {"before_limit": [] if state["whole_order"] else in_cart}
-    system = (
-        f"{SYSTEM}\n\n{situation(context.profile, cart, context.history, state.get('chat_limit'))}"
+    facts = situation(
+        context.profile, cart, context.history, context.usuals, state.get("chat_limit")
     )
+    system = f"{SYSTEM}\n\n{facts}"
+    said = next(m.text for m in reversed(state["messages"]) if isinstance(m, HumanMessage))
+    if GROUP_WORDS.search(said):
+        system += f"\n{GROUP_HELP}"
 
     definitions = offered_tools(runtime, cart)
     if state.get("asked"):

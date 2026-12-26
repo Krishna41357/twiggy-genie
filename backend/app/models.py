@@ -17,7 +17,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
-from app.enums import Allergen, City, Cuisine, Diet, OrderStatus, VegType
+from app.enums import Allergen, City, Cuisine, Diet, GroupStatus, OrderStatus, VegType
 
 
 def utcnow() -> datetime:
@@ -208,6 +208,64 @@ class OrderEvent(Base):
     status: Mapped[OrderStatus] = mapped_column(pg_enum(OrderStatus, "order_status"))
     note: Mapped[str | None] = mapped_column(Text)
     at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
+
+
+class GroupOrder(Base):
+    """A shared list for one restaurant. The id is the secret in the link that friends open.
+
+    Friends' dishes wait here, apart from the host's cart, until the host closes the group.
+    """
+
+    __tablename__ = "group_orders"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("grp"))
+    host_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    restaurant_id: Mapped[str] = mapped_column(ForeignKey("restaurants.id"))
+    status: Mapped[GroupStatus] = mapped_column(
+        pg_enum(GroupStatus, "group_status"), default=GroupStatus.OPEN
+    )
+    expires_at: Mapped[datetime] = mapped_column(Timestamp)
+    created_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
+
+    restaurant: Mapped[Restaurant] = relationship(lazy="joined", innerjoin=True)
+    host: Mapped[User] = relationship(lazy="joined", innerjoin=True)
+    members: Mapped[list["GroupMember"]] = relationship(
+        lazy="selectin", order_by="GroupMember.joined_at"
+    )
+
+
+class GroupMember(Base):
+    """A friend. They have no account, so their diet and allergies are kept here."""
+
+    __tablename__ = "group_members"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=lambda: new_id("mem"))
+    group_id: Mapped[str] = mapped_column(
+        ForeignKey("group_orders.id", ondelete="CASCADE"), index=True
+    )
+    key_hash: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(30))
+    diet: Mapped[Diet] = mapped_column(pg_enum(Diet, "diet"))
+    allergens: Mapped[list[Allergen]] = mapped_column(ALLERGENS, default=list)
+    other_allergens: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)
+    joined_at: Mapped[datetime] = mapped_column(Timestamp, default=utcnow)
+
+    items: Mapped[list["GroupItem"]] = relationship(
+        lazy="selectin", cascade="all, delete-orphan", order_by="GroupItem.dish_id"
+    )
+
+
+class GroupItem(Base):
+    __tablename__ = "group_items"
+    __table_args__ = (CheckConstraint("quantity > 0", name="group_quantity_positive"),)
+
+    member_id: Mapped[str] = mapped_column(
+        ForeignKey("group_members.id", ondelete="CASCADE"), primary_key=True
+    )
+    dish_id: Mapped[str] = mapped_column(ForeignKey("dishes.id"), primary_key=True)
+    quantity: Mapped[int]
+
+    dish: Mapped[Dish] = relationship(lazy="joined", innerjoin=True)
 
 
 class ChatThread(Base):

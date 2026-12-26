@@ -21,6 +21,7 @@ from app.enums import ErrorCode, OrderStatus
 from app.errors import TwiggyError
 from app.models import Cart, Confirmation, Order, OrderEvent, OrderItem, User, utcnow
 from app.schemas import CartLine, OrderEventOut, OrderOut, Preview
+from app.services import groups
 from app.services.cart import cart_out, cart_total, check_cart, load_cart
 from app.services.lifecycle import (
     CANCELLABLE,
@@ -69,6 +70,11 @@ async def preview_order(session: AsyncSession, user: User) -> Preview:
         warnings.append(
             f"The menu data has no labels for {', '.join(profile.other_allergens)}, so Twiggy "
             "can't promise these dishes are free of it."
+        )
+    if waiting := await groups.dishes_waiting(session, user):
+        warnings.append(
+            f"Friends added {waiting} to your group order that isn't in this cart yet. To include "
+            "it, close the group on your bill first."
         )
     return Preview(
         confirmation_id=confirmation.id,

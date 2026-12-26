@@ -48,5 +48,9 @@ def limit_chat(user: CurrentUser) -> None:
     rate_limiter.check(f"chat:{user.id}", get_settings().chats_per_minute)
 
 
+def limit_group_joins(request: Request) -> None:
+    rate_limiter.check(f"join:{_client_ip(request)}", get_settings().group_joins_per_minute)
+
+
 def limit_eval_tokens(request: Request) -> None:
     rate_limiter.check(f"eval:{_client_ip(request)}", get_settings().eval_tokens_per_minute)

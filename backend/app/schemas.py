@@ -3,9 +3,9 @@
 from datetime import datetime
 from typing import Annotated, Self
 
-from pydantic import BaseModel, BeforeValidator, EmailStr, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, EmailStr, Field, field_validator, model_validator
 
-from app.enums import Allergen, City, Cuisine, Diet, OrderStatus, VegType
+from app.enums import Allergen, City, Cuisine, Diet, GroupStatus, OrderStatus, VegType
 from app.geo import CITY_CENTRES, parse_city
 
 # ---------- Profile ----------
@@ -231,3 +231,72 @@ class OrderOut(BaseModel):
     cancel_seconds_left: int | None = Field(
         None, description="Seconds until the kitchen starts and the order can't be cancelled"
     )
+
+
+class UsualOut(BaseModel):
+    """What this user orders most from one restaurant, checked against today's menu."""
+
+    restaurant_id: str
+    restaurant_name: str
+    items: list[CartLine] = Field(description="At today's prices")
+    total: int
+    times_ordered: int = Field(description="Orders with exactly these dishes and quantities")
+    problem: str | None = Field(None, description="Why it can't be ordered now, if it can't")
+
+
+# ---------- Group orders ----------
+
+
+class JoinInput(BaseModel):
+    name: str = Field(max_length=30)
+    diet: DietInput
+    allergens: AllergyList = []
+
+    @field_validator("name")
+    @classmethod
+    def _clean_name(cls, name: str) -> str:
+        name = " ".join(name.replace("\x00", "").split())
+        if not name:
+            raise ValueError("Enter your name")
+        return name
+
+
+class GroupPerson(BaseModel):
+    name: str
+    items: list[CartLine]
+    total: int
+
+
+class GroupOut(BaseModel):
+    """Seen by the host and by everyone with the link, so it holds no diet, allergy or address."""
+
+    group_id: str
+    restaurant_name: str
+    status: GroupStatus
+    expires_at: datetime
+    people: list[GroupPerson]
+    total: int
+
+
+class GroupDish(BaseModel):
+    dish_id: str
+    name: str
+    veg_type: VegType
+    spice_level: int
+    price: int
+    allowed: bool
+    blocked_reason: str | None = None
+    quantity: int = Field(description="How many this friend has added")
+
+
+class GroupPage(BaseModel):
+    """What a friend sees. `dishes` is empty until they join."""
+
+    group: GroupOut
+    my_name: str | None = None
+    dishes: list[GroupDish] = []
+    warning: str | None = None
+
+
+class JoinOut(BaseModel):
+    member_key: str = Field(description="Send as X-Group-Key. It proves which friend this is")

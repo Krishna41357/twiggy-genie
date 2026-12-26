@@ -11,8 +11,8 @@ export const session = {
   },
 };
 
-async function request(path: string, method: string, body?: unknown, signal?: AbortSignal) {
-  const headers: Record<string, string> = {};
+async function request(path: string, method: string, body?: unknown, signal?: AbortSignal, extra = {}) {
+  const headers: Record<string, string> = { ...extra };
   if (session.token) headers.Authorization = `Bearer ${session.token}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const response = await fetch(`/api${path}`, {
@@ -31,8 +31,8 @@ async function request(path: string, method: string, body?: unknown, signal?: Ab
   );
 }
 
-export async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> {
-  const response = await request(path, method, body);
+export async function api<T>(path: string, method = "GET", body?: unknown, headers = {}): Promise<T> {
+  const response = await request(path, method, body, undefined, headers);
   return response.status === 204 ? (undefined as T) : response.json();
 }
 

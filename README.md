@@ -11,6 +11,8 @@ Order food from any AI assistant, safely. Built for India AI Open, Round 2 (AI E
 | MCP server (`/mcp`), 8 required tools plus `update_cart_item` | Done |
 | Guardrails enforced on the server | Done |
 | Genie agent and web app (`/`), with live order tracking | Done |
+| Your usual: favourites worked out from past orders | Done |
+| Bonus: group orders, where friends add dishes from a shared link | Done |
 | Bonus: voice ordering in and out, Hinglish typed and spoken | Done |
 | Evals: 40 sample intents and 8 extra conversations | [Results](#results) |
 

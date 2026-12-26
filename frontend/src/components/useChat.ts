@@ -49,6 +49,7 @@ export function useChat(onOrder: (orderId: string) => void) {
     } finally {
       setBusy(false);
       queryClient.invalidateQueries({ queryKey: ["threads"] });
+      queryClient.invalidateQueries({ queryKey: ["usuals"] });
     }
   }
 

@@ -25,12 +25,14 @@ Paths are under `backend/app/` unless they say otherwise.
 
 | Module | Files | What it does |
 | --- | --- | --- |
-| Data model | `models.py`, `seed.py`, `migrations/` | 12 tables. Enums are Postgres enums. The seeder validates each row and upserts by id |
+| Data model | `models.py`, `seed.py`, `migrations/` | 15 tables. Enums are Postgres enums. The seeder validates each row and upserts by id |
 | Auth and profile | `security.py`, `services/accounts.py`, `api/accounts.py` | Argon2 passwords and JWTs. One function, `user_from_token`, serves REST and MCP |
 | Catalogue | `services/catalog.py`, `geo.py` | Search, menus and ETA |
 | Cart | `services/cart.py` | One cart per user, one restaurant per cart |
 | Guardrails | `guardrails/rules.py`, `guardrails/injection.py` | Pure functions: diet, allergens, opening state, text filter |
 | Orders | `services/orders.py` | Preview, confirmation ids, place, track, cancel |
+| Your usual | `services/usuals.py` | Finds the most repeated meal per restaurant and checks it against today's menu |
+| Group orders | `services/groups.py`, `api/groups.py` | Shared link, friends' dishes, merge into the host's cart |
 | Simulator | `services/lifecycle.py` | State machine and the clock that drives it |
 | MCP server | `mcp_server.py` | Typed adapter. No business logic |
 | Genie | `agent/`, `api/chat.py` | LangGraph agent and its streaming endpoint |
@@ -194,6 +196,37 @@ older than two turns are dropped from what the model reads, to save tokens.
 
 **A turn outlives its connection.** It runs in its own task, so closing the tab halfway doesn't
 leave a half-saved conversation.
+
+## Your usual
+
+`list_usuals` reads the user's last 50 orders, skips cancelled ones, and picks the most repeated meal
+(same dishes, same quantities) for up to three restaurants. A tie goes to the latest. Nothing extra is
+stored, so it can't go stale. Price, opening state, city, diet and allergies are checked on every read.
+
+The web app shows the usuals that can be ordered now as buttons. Genie reads all of them in its prompt,
+with the reason when one isn't available. It still adds the dishes through `add_to_cart`, so memory
+can't skip a guardrail or the yes. Other MCP clients don't get this yet: the `/mcp` tools are unchanged.
+
+## Group orders
+
+1. The host has a dish in the cart and presses "Invite friends". That creates a `group_orders` row whose
+   random id is the secret in the link. It lasts 3 hours and covers that one restaurant.
+2. A friend opens the link, and gives a name, diet and allergies. They get a random key; only its hash is
+   stored. The key can edit that friend's dishes and nothing else.
+3. Friends' dishes wait in `group_items`, apart from the host's cart.
+4. The host presses "Add to my cart". In one transaction the group closes and every dish goes through
+   `add_to_cart`. If one is refused, nothing changes.
+5. The host orders as usual, with a preview and a yes. An earlier preview no longer matches the cart hash.
+
+| Risk | Answer |
+| --- | --- |
+| A friend's allergy or diet | Each dish is checked against that friend when they add it |
+| The host's allergy or diet | Checked too, because it becomes the host's order. The friend isn't told the reason |
+| A friend spends the host's money | Only the host's login can close the group or place the order |
+| A friend's name used for prompt injection | Names never reach the model. The preview warning only counts items |
+| A dish added while the group closes | Both lock the group row, so one waits for the other |
+
+**The cost of checking the host too:** friends of a vegetarian host can't add meat.
 
 ## Evals
 
