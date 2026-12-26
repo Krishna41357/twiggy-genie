@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { api, stream } from "../api";
-import type { ChatEvent, Item } from "../types";
+import type { ChatEvent, Item, Order } from "../types";
 
 /** Fold one server event into the list of things on screen. */
 function apply(items: Item[], event: ChatEvent): Item[] {
@@ -42,7 +42,11 @@ export function useChat(onOrder: (orderId: string) => void) {
         if (event.type === "thread") setThreadId(event.id);
         else if (event.type === "cart") queryClient.setQueryData(["cart"], event.cart);
         else setItems((now) => apply(now, event));
-        if (event.type === "message" && event.card?.kind === "order") onOrder(event.card.order.order_id);
+        if (event.type === "message" && event.card?.kind === "order") {
+          const { order } = event.card;
+          queryClient.setQueryData<Order[]>(["orders"], (old = []) => [order, ...old]);
+          onOrder(order.order_id);
+        }
       }
     } catch (error) {
       setItems((now) => [...now, { type: "error", text: (error as Error).message }]);
@@ -50,6 +54,7 @@ export function useChat(onOrder: (orderId: string) => void) {
       setBusy(false);
       queryClient.invalidateQueries({ queryKey: ["threads"] });
       queryClient.invalidateQueries({ queryKey: ["usuals"] });
+      queryClient.invalidateQueries({ queryKey: ["orders"] }); // one may have been cancelled
     }
   }
 

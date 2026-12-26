@@ -1,14 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api, rupees } from "../api";
-import type { Cart, CartLine } from "../types";
+import type { Cart, CartLine, Order } from "../types";
 import { AddedBy } from "./AddedBy";
 
 export const useCart = () => useQuery({ queryKey: ["cart"], queryFn: () => api<Cart>("/cart") });
 
-export function Bill() {
+/** The cart or, once it has been ordered and emptied, what was ordered. */
+export function Bill({ placed }: { placed?: Order }) {
   const { data: cart } = useCart();
   if (!cart) return null;
+  if (placed) return <PlacedBill order={placed} />;
   if (cart.items.length === 0) {
     return (
       <div className="bill px-5 pt-5 pb-8">
@@ -35,6 +37,34 @@ export function Bill() {
           {rupees(cart.total - cart.budget)} over your usual {rupees(cart.budget)}
         </p>
       )}
+    </div>
+  );
+}
+
+function PlacedBill({ order }: { order: Order }) {
+  const shared = order.items.some((item) => item.added_by);
+  return (
+    <div className="bill px-5 pt-5 pb-8">
+      <p className="font-semibold text-leaf">Order placed</p>
+      <h2 className="text-2xl font-bold">{order.restaurant_name}</h2>
+      <ul className="mt-3">
+        {order.items.map((line) => (
+          <li
+            key={`${line.dish_id} ${line.added_by ?? ""}`}
+            className="flex justify-between gap-3 border-b border-dashed border-carbon-line py-2"
+          >
+            <span>
+              {line.quantity} × {line.name} {shared && <AddedBy name={line.added_by} />}
+            </span>
+            <span className="tabular-nums">{rupees(line.line_total)}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-3 flex items-baseline justify-between font-display text-3xl font-bold">
+        <span>Total</span>
+        <span className="tabular-nums">{rupees(order.total)}</span>
+      </p>
+      <p>The next dish you add starts a new bill.</p>
     </div>
   );
 }
